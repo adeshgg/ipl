@@ -50,6 +50,39 @@ The distinction is real but it lives entirely in reading the question, and it re
 Same kind of condition, different placement. A wrong answer here is a wrong `group`, not a wrong
 join.
 
+## Identity — what counts as the same thing
+
+Cricsheet records the name a team or ground carried *at the time*, so the raw data has 19 team
+strings and 60 venue strings. Both are folded to the identity a broadcaster would use, because
+that is what someone asking the question means.
+
+### Franchise
+19 raw strings → **15 franchises**. A franchise keeps its identity through a rename, and a
+rebranded-but-genuinely-new team does not inherit the old one's record.
+
+| merged | because |
+|---|---|
+| Delhi Daredevils → Delhi Capitals | renamed 2019, same franchise |
+| Kings XI Punjab → Punjab Kings | renamed 2021, same franchise |
+| Royal Challengers Bangalore → Bengaluru | the city was renamed |
+| Rising Pune Supergiant**s** → Supergiant | a one-letter cricsheet inconsistency |
+
+**Deccan Chargers (2008–2012) and Sunrisers Hyderabad (2013–) are different teams**, not a rename
+— the Deccan franchise was terminated and the Hyderabad slot re-auctioned. Gujarat Lions
+(2016–17) and Gujarat Titans (2022–) are likewise unrelated, as are Pune Warriors (2011–13) and
+Rising Pune Supergiant (2016–17).
+
+### Ground
+60 raw strings → **36 grounds**. Most of the duplication is cosmetic: `", City"` suffixes and
+inconsistent dots (`M Chinnaswamy` vs `M.Chinnaswamy`), so the pre-comma prefix does the work.
+Five are real renames of one physical ground: Feroz Shah Kotla → Arun Jaitley, Sardar Patel →
+Narendra Modi, Punjab CA → PCA IS Bindra, Sheikh Zayed → Zayed, Subrata Roy Sahara → Maharashtra
+CA.
+
+`ponytail:` Motera is the one merge worth revisiting — the ground was demolished and rebuilt
+between 2015 and 2020 at more than double the capacity, so venue stats under "Narendra Modi
+Stadium" span two physically different grounds. Split it if a venue question ever turns on it.
+
 ## Cricket terms with non-obvious definitions
 
 These are the ones where the intuitive reading is wrong. Each exists in exactly one place in code.

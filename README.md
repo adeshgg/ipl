@@ -3,7 +3,9 @@
 Ask questions about 19 seasons of IPL in plain English. One text box instead of twenty filtered
 pages.
 
-**Nothing is built yet.** The design is settled; see `NOTES.md` for what was decided and why,
+**Steps 1 and 2 are built:** the ETL and three Parquet files, the measurements that closed both
+gating unknowns (no server, 2–19ms queries), and a query object derived from the re-labelled
+61-question corpus. See `NOTES.md` for what was decided and why,
 `CONTEXT.md` for the vocabulary, `docs/adr/` for the two decisions worth arguing about, and
 `docs/diagram/` for the whole thing as one picture.
 
@@ -24,7 +26,7 @@ question
   │     the only model in the system, and the app works without it
   │
   ├─▶ QUERY OBJECT   the entire application state, in the URL
-  │     { filters, groupBy, metric, sort, limit }
+  │     { filters, groupBy, metric, dir, having, limit }
   │     text fills it · chips fill it · a link fills it
   │
   ├─▶ one SQL template over three Parquet files
@@ -37,10 +39,10 @@ question
 
 ## Three ideas, and that is the whole design
 
-**The database ships with the code.** Three Parquet files, ~10MB, queried by duckdb-wasm in the
+**The database ships with the code.** Three Parquet files, 1.81MB, queried by duckdb-wasm in the
 page. The data is fixed until the next IPL, small, and public, so there is no server, no pool, and
-nothing to secure. Queries take single-digit milliseconds, which means no spinners and no loading
-states anywhere. ADR 0001.
+nothing to secure. Queries take 2–19ms, which means no spinners and no loading states anywhere.
+ADR 0001.
 
 **Three grains, one template.** A ball sits inside an innings sits inside a match, so a row can
 mean exactly three things — and that list is closed. `deliveries`, `innings_player`, `matches`.
@@ -57,7 +59,7 @@ fixed — which is why a model is a convenience here and never the critical path
 
 "Functional" is not the bar. Chips are the primary interaction surface — adding, dropping and
 correcting them *is* the app — so that is where the effort goes. **motion.dev** for animation.
-No spinners anywhere, because single-digit millisecond queries leave nothing to wait for;
+No spinners anywhere, because millisecond queries leave nothing to wait for;
 transitions carry the feedback instead. Keyboard-first. `prefers-reduced-motion` respected.
 The empty state is a designed feature, not a fallback — see decision 15.
 

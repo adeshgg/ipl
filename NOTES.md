@@ -1,7 +1,7 @@
 # AskCric v2 — decision record
 
-Design settled 2026-09-19. Nothing is built yet. This file records what was decided and why;
-`CONTEXT.md` holds the vocabulary, `docs/adr/` holds the two decisions that will look wrong in
+Design settled 2026-09-19. Build order step 1 done 2026-09-20. This file records what was decided
+and why; `CONTEXT.md` holds the vocabulary, `docs/adr/` holds the two decisions that will look wrong in
 three months, and `docs/diagram/` holds the whole thing as one picture.
 
 **This is a new project.** There is an earlier version of this idea in another repo. It is not a
@@ -111,13 +111,16 @@ what the vocabulary is missing.
 
 ### The stack
 
-**16. duckdb-wasm in the browser, no server.** ADR 0001. Single-digit millisecond queries, static
-hosting, nothing to secure. Costs ~13MB on first load.
+**16. duckdb-wasm in the browser, no server.** ADR 0001. Millisecond queries, static hosting,
+nothing to secure. **Measured:** ~5MB on first load (≈3MB wasm + 1.81MB Parquet), 2–19ms per
+query.
 
-**17. Vite + React + TypeScript**, deployed as static files, plus **at most one** serverless
-function. `api.typesafe.ai` requires a bearer token, which cannot ship in a static site;
-`classifier.dev/v1/classify` sends no auth header, so the browser may be able to call it directly.
-Untested — check CORS during the spike. If it works, there is no server at all.
+**17. Vite + React + TypeScript**, deployed as static files, and **zero serverless functions**.
+`api.typesafe.ai` requires a bearer token, which cannot ship in a static site;
+`classifier.dev/v1/classify` sends no auth header. **Measured 2026-09-20: it allows any browser
+origin** — preflight and the real POST both return `access-control-allow-origin: *`, and rate
+limits (3,000/min, 20,000/day) are counted per client IP, so every visitor gets their own budget.
+The browser calls it directly. There is no server at all.
 
 **18. This repo, not a new one.** The corpus and the eval harness are the two assets that are
 expensive to rebuild. `src/lexer.ts` is a working drop-in. `contract.ts`, `questions.ts`,
@@ -129,7 +132,7 @@ expensive to rebuild. `src/lexer.ts` is a working drop-in. `contract.ts`, `quest
 This should be genuinely nice to use, and that is part of why the project exists.
 
 - **motion.dev** is the animation library.
-- **No spinners, anywhere.** Queries take single-digit milliseconds, so there is nothing to wait
+- **No spinners, anywhere.** Queries take 2–19ms (measured), so there is nothing to wait
   for. Transitions carry the feedback that a loading state would otherwise carry. The one real
   wait is the first-load Parquet fetch, and that gets a proper designed state rather than a
   throbber.
@@ -197,18 +200,89 @@ without it "the vocabulary is too limiting" stays a feeling instead of a number.
 
 ---
 
+## What step 1 measured
+
+**There is no server.** `classifier.dev/v1/classify` returns `access-control-allow-origin: *` on
+both the preflight and the real POST, accepts `content-type`, and rate-limits per client IP. The
+"at most one serverless function" in decision 17 is now zero.
+
+**The data is far smaller than assumed.** 1.81MB of Parquet, not ~10MB — `deliveries` 1.39MB,
+`innings_player` 389KB, `matches` 24KB. zstd over dictionary-encoded columns does the work that
+decision 2 predicted, more of it than predicted.
+
+**The latency story holds.** Warm medians over the real files: full scan 3.5ms · runs per season
+6.8ms · Kohli vs left-arm pace 9.2ms · `GROUP BY batter` with three filters and a `HAVING` 11.3ms
+· economy for overseas spin vs left-handers (three filters + `HAVING`) 18.8ms. Centuries at
+`innings_player` grain 1.7ms. Nothing here needs a spinner. Note the honest number is 2–19ms, not
+"single-digit" — the two heaviest shapes are 11ms and 19ms.
+
+**Boot, confirmed in a real browser:** duckdb-wasm boots in 515ms, the three Parquet files fetch
+and register in 887ms, and the ugly query then runs cold in 17ms / warm median 11ms — against
+11.3ms for the same query under Node. The wasm numbers transfer; first load is ~1.4s of setup
+before the first answer, on localhost with a warm cache.
+
+**The ETL reconciles exactly.** All 13 asserts pass, including the three spot checks. Two required
+canonicalisation that the design had not named: 19 raw team strings collapse to the 15 franchises
+via four renames, and 60 raw venue strings collapse to 36 grounds via the pre-comma prefix plus
+five ground renames. Both are in `src/etl.ts` as small literal maps.
+
+**Still unmeasured:** memory on a mid-range phone, and the page-load numbers in a real browser
+rather than the same wasm binary under Node.
+
+---
+
+## What step 2 found
+
+Re-labelling all 61 questions against the new object, and deriving the vocabulary from that rather
+than the other way round. `pnpm corpus` now enforces the rule as a build failure.
+
+**27 fields became 16 filters plus five.** The whole object is `filters`, `groupBy`, `metric`,
+`dir`, `having`, `limit`. Every one of the 16 filter fields is demanded by a named question; the
+check fails if one stops being.
+
+**The two worst-scoring fields no longer exist.** `matchupSplit` (72.9%) and `compareMode` (78.0%)
+both turned out to be `groupBy` wearing different hats. "Kohli versus Bumrah" is two filters and
+no group; "Compare Ashwin and Jadeja" is one bowler filter holding two ids plus `groupBy: bowler`;
+"How does Chahal bowl to left- vs right-handers" is `groupBy: batter_hand`. The classifier never
+has to tell those apart again, because they are the same question.
+
+**The twelve `team_*` metrics collapsed too.** `team_sixes` is `sixes` with `groupBy: "team"`.
+`team_innings_runs` is `runs` with `groupBy: "team_innings"` — one row per team innings, which is
+a finer GROUP BY key, not a fourth grain. The grain list stayed closed under the pressure of a
+real corpus, which is the first actual evidence for decision 1.
+
+**The rank-direction bug became unrepresentable.** `dir: null` means the metric's natural
+direction, so "best strike rate" and "best economy" both set no direction at all and resolve
+opposite ways. Only "worst" sets `dir`. The real observed LLM failure — emitting `asc` for "best"
+and returning the worst strike rates — has no field left to get wrong.
+
+**60 of 61 are now expressible, up from 59.** `overseas-spinner-vs-lhb-econ` ("best economy by an
+overseas spinner against left-handers") was unsupported under the old engine and is now three
+WHERE clauses and a GROUP BY. The one remaining decline is `csk-vs-mi-h2h`, which needs a
+team+opponent filter pair with OR semantics and a `winner` group — semantics nothing else wants.
+It stays declined until a second question asks, and decision 15 already covers what the app does
+with it.
+
+**Seven vocabulary items are undemanded and say why.** `groupBy: season` exists because decision
+11 routes season-keyed results to the chart view; `fours` and `dismissals` are display-bundle
+members; `hundreds`, `fifties`, `highest_score` and `innings` stand on `innings_player`, which
+would otherwise have no metric at all. The check prints all seven every run rather than letting
+them hide.
+
+**The ETL grew one column.** `winner` is now on every ball row, because "lowest total successfully
+defended" and "best team win percentage" need it and neither is a match-grain question. That is
+decision 2's own rule — add a column back when a query actually needs one.
+
+---
+
 ## Build order
 
 Two unknowns gate everything, and they are both cheap to resolve.
 
-**1. The spike — one afternoon.** Write the ETL script, produce the three Parquet files, load them
-in a blank page, and run the ugliest query available: `GROUP BY batter` over 295k rows with three
-filters and a `HAVING`. Print the milliseconds. In the same sitting, check whether
-`classifier.dev` allows a browser origin. Those two answers decide whether there is a server and
-whether the latency story holds.
+**1. The spike — DONE 2026-09-20.** Both gating unknowns closed; see *What step 1 measured*
+below. Short version: no server, and the latency story holds with room to spare.
 
-**2. Re-label the corpus** against the new query object. Do this before writing the vocabulary, not
-after — the rule is that an enum value exists only because a real question demanded it.
+**2. Re-label the corpus — DONE 2026-09-20.** See *What step 2 found* below.
 
 **3. Query object → chips → SQL template.** The substrate, in that order, with no model involved.
 At the end of this step the product works: typing nothing, clicking chips, getting answers.
@@ -236,9 +310,16 @@ Stop after 6 and use it before deciding anything else.
 | `docs/adr/0001-*` | the database runs in the browser — the trade, and what would reverse it |
 | `docs/adr/0002-*` | fixed vocabulary, not text-to-SQL — the trade, and what would reverse it |
 | `docs/diagram/` | the whole design as one Excalidraw canvas, plus a written walkthrough |
-| `src/cases.ts` | the 61-question labelled corpus. The measuring instrument. Needs re-labelling (build order step 2) |
-| `src/lexer.ts` | the deterministic extractor. Works, 59/59, survives into v2 as-is |
-| `src/eval.ts`, `src/score.ts` | the eval harness. Survives |
-| `src/contract.ts`, `src/questions.ts`, `src/tracks.ts`, `results/` | spike-era, delete when the new query object lands |
+| `src/query.ts` | the query object and the whole vocabulary. Derived from the corpus, step 2 |
+| `src/cases.ts` | the 61-question labelled corpus, re-labelled against `query.ts`. The measuring instrument |
+| `src/corpus.ts` | `pnpm corpus` — proves every field is demanded by a question or justified in writing |
+| `src/etl.ts` | the ETL. Its 14 reconciliation asserts are its whole test suite |
+| `src/lexer.ts` | the deterministic extractor. Works, 59/59, used as-is |
+| `src/bench.ts`, `spike.html` | step 1's latency measurements, in Node and in a page |
+
+`src/contract.ts`, `src/questions.ts`, `src/tracks.ts`, `src/eval.ts`, `src/score.ts` and
+`results/` were deleted in step 2 — all six encoded the dead 27-field shape. The eval harness gets
+rebuilt against the new object in step 4, where the classifier wiring lives. Git has them at
+`3c7cacc` if the scoring and calibration logic is worth copying back.
 
 If the diagram and `NOTES.md` disagree, `NOTES.md` wins.

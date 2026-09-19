@@ -14,7 +14,7 @@
  * 964-name index built from the database. It is deliberately not derived from the corpus answers.
  * A miss is non-fatal — the name simply stays unmasked.
  */
-import type { MetricFamily, MetricId, Phase } from "./contract";
+import type { MetricFamily, MetricId, Phase } from "./query";
 
 /** Latest season present in the dataset. Everything relative ("this season") anchors to this. */
 export const LATEST_SEASON = 2026;

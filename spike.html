@@ -1,0 +1,101 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>AskCric spike — is duckdb-wasm fast enough?</title>
+<style>
+  body { font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 60rem;
+         margin: 3rem auto; padding: 0 1rem; background: #0f1115; color: #d8dee9; }
+  h1 { font-size: 1rem; color: #88c0d0; }
+  pre { white-space: pre-wrap; }
+  .ms { color: #a3be8c; } .warn { color: #ebcb8b; }
+</style>
+<h1>AskCric spike — build order step 1</h1>
+<pre id="out">booting…</pre>
+<script type="module">
+import * as duckdb from "@duckdb/duckdb-wasm";
+// ?url lets Vite fingerprint and self-host the wasm + worker. No CDN, so ADR 0001's
+// "works offline" stays true.
+import wasmEh from "@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url";
+import workerEh from "@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url";
+import wasmMvp from "@duckdb/duckdb-wasm/dist/duckdb-mvp.wasm?url";
+import workerMvp from "@duckdb/duckdb-wasm/dist/duckdb-browser-mvp.worker.js?url";
+
+const out = document.getElementById("out");
+const log = (s = "") => { out.innerHTML += s + "\n"; console.log(s.replace(/<[^>]+>/g, "")); };
+const ms = (t) => `<span class="ms">${t.toFixed(1)} ms</span>`;
+const time = async (fn) => { const t = performance.now(); const r = await fn(); return [performance.now() - t, r]; };
+
+out.textContent = "";
+const [tBoot, db] = await time(async () => {
+  const bundle = await duckdb.selectBundle({
+    mvp: { mainModule: wasmMvp, mainWorker: workerMvp },
+    eh: { mainModule: wasmEh, mainWorker: workerEh },
+  });
+  const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), new Worker(bundle.mainWorker));
+  await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
+  return db;
+});
+log(`duckdb-wasm booted            ${ms(tBoot)}`);
+
+const conn = await db.connect();
+const q = async (sql) => (await conn.query(sql)).toArray().map((r) => r.toJSON());
+
+// Pull the three files into the wasm filesystem, exactly as the app will on first load.
+let bytes = 0;
+const [tLoad] = await time(() => Promise.all(["deliveries", "innings_player", "matches"].map(async (t) => {
+  const buf = new Uint8Array(await (await fetch(`/data/${t}.parquet`)).arrayBuffer());
+  bytes += buf.byteLength;
+  await db.registerFileBuffer(`${t}.parquet`, buf);
+  await conn.query(`CREATE VIEW ${t} AS SELECT * FROM read_parquet('${t}.parquet')`);
+})));
+log(`fetched 3 parquet files       ${ms(tLoad)}   ${(bytes / 1e6).toFixed(2)} MB`);
+log(`rows: ${(await q("SELECT (SELECT count(*) FROM deliveries) d, (SELECT count(*) FROM innings_player) i, (SELECT count(*) FROM matches) m")).map(r => `${r.d} deliveries · ${r.i} innings_player · ${r.m} matches`)}`);
+log();
+
+// The ugliest query available: GROUP BY over 295k rows, three filters, a HAVING.
+const QUERIES = {
+  "GROUP BY batter · 3 filters · HAVING (the ugly one)": `
+    SELECT batter_name, sum(runs_batter) runs, count(*) FILTER (wides = 0) balls,
+           round(100.0 * sum(runs_batter) / count(*) FILTER (wides = 0), 2) sr
+    FROM deliveries
+    WHERE NOT is_super_over AND bowler_arm = 'left' AND bowler_kind = 'pace' AND phase = 'death'
+    GROUP BY 1 HAVING count(*) FILTER (wides = 0) >= 100
+    ORDER BY sr DESC LIMIT 10`,
+
+  "Kohli vs left-arm pace (one row, a stat line)": `
+    SELECT sum(runs_batter) runs, count(*) FILTER (wides = 0) balls,
+           count(*) FILTER (dismissal_kind IS NOT NULL AND player_out = batter) outs
+    FROM deliveries
+    WHERE NOT is_super_over AND batter_name = 'V Kohli' AND bowler_arm = 'left' AND bowler_kind = 'pace'`,
+
+  "best economy · overseas spinner vs left-handers": `
+    SELECT bowler_name,
+           round(6.0 * sum(runs_total - byes - legbyes) / count(*) FILTER (is_legal), 2) economy
+    FROM deliveries
+    WHERE NOT is_super_over AND bowler_overseas AND bowler_kind = 'spin' AND batter_hand = 'left'
+    GROUP BY 1 HAVING count(*) FILTER (is_legal) >= 300
+    ORDER BY economy ASC LIMIT 10`,
+
+  "most centuries by an overseas batter (innings_player)": `
+    SELECT name, count(*) FILTER (runs >= 100) hundreds, count(*) FILTER (runs >= 50) fifties,
+           max(runs) best
+    FROM innings_player WHERE overseas AND runs IS NOT NULL
+    GROUP BY 1 HAVING count(*) FILTER (runs >= 100) > 0 ORDER BY hundreds DESC LIMIT 10`,
+
+  "runs per season (chart shape)": `
+    SELECT season, sum(runs_total) runs FROM deliveries WHERE NOT is_super_over GROUP BY 1 ORDER BY 1`,
+};
+
+for (const [label, sql] of Object.entries(QUERIES)) {
+  const [cold, rows] = await time(() => q(sql));
+  const warm = [];
+  for (let i = 0; i < 20; i++) warm.push((await time(() => q(sql)))[0]);
+  warm.sort((a, b) => a - b);
+  log(`${label}`);
+  log(`   cold ${ms(cold)}   warm median ${ms(warm[10])}   p95 ${ms(warm[19])}   ${rows.length} rows`);
+  log(`   ${JSON.stringify(rows[0] ?? null)}`);
+  log();
+}
+
+const total = performance.now();
+log(`<span class="warn">total time from page load to here: ${total.toFixed(0)} ms</span>`);
+</script>

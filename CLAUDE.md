@@ -3,7 +3,21 @@
 Ask questions about 19 seasons of IPL in plain English. One text box instead of twenty filtered
 pages.
 
-**Status: design settled, nothing built.** The next task is build-order step 1.
+**Status: build-order steps 1 and 2 done (2026-09-20).** The ETL and the three Parquet files exist
+and reconcile, both gating unknowns are closed (no server, latency holds), and the query object in
+`src/query.ts` is derived from the re-labelled corpus. The next task is build-order step 3 —
+query object → chips → SQL template, with no model involved. At the end of step 3 the product
+works: click chips, get answers, no classifier anywhere.
+
+**Picking up step 3.** `src/query.ts` is the contract — the SQL template fills its six slots and
+nothing else. The metric declares its own grain (`grainOf`), so `FROM` is never a decision.
+`METRICS` currently carries `grain`/`family`/`lowerBetter`/`desc` but no SQL; step 3 adds the
+expression to each entry, which is where cricket correctness lives (average divides by
+dismissals, strike-rate balls exclude wides, a bowler is charged wides and no-balls but not byes
+or leg-byes, super overs excluded unless asked). Two filters need care: `over` is 1-indexed as a
+human says it and the data is 0-indexed, and `result` means "the side the subject was playing
+for won", so it compiles against `batting_team` or `bowling_team` depending on which filter is
+set. `pnpm corpus` must still pass when you are done.
 
 ## Read these first, in this order
 
@@ -47,7 +61,8 @@ number that is subtly wrong is the failure mode this whole design exists to prev
 
 - **No server.** duckdb-wasm in the browser, three Parquet files. ADR 0001.
 - **No text-to-SQL.** Fixed vocabulary, query object, one SQL template. ADR 0002.
-- **Three grains, and only three.** Ball, player-innings, match. The list is closed.
+- **Three grains, and only three.** Ball, player-innings, match. The list is closed — and step 2's
+  re-labelling held it closed, so don't re-open it without a question that needs a fourth.
 - **A model in exactly one place** — the text box. Delete it and the app must still work.
 - **The classifier never picks the UI.** Result shape does, via three `if`s.
 - **No partnerships, streaks, milestones, accounts, or saved queries.** Not yet, on purpose.
@@ -64,22 +79,31 @@ physical. Keyboard-first. `prefers-reduced-motion` respected. Load the
 
 ## Stack
 
-Vite + React + TypeScript, deployed as static files, plus at most one serverless function for the
-classifier call — and possibly zero, depending on a CORS check that is part of step 1.
+Vite + React + TypeScript, deployed as static files. **Zero serverless functions** —
+`classifier.dev` allows any browser origin, measured in step 1, so the browser calls it directly.
 
 ## What survives from the spike
 
-`src/lexer.ts` (works, 59/59, use as-is), `src/cases.ts` (the corpus — the only instrument that can
-measure whether the vocabulary is good enough), `src/eval.ts` and `src/score.ts` (the harness).
+`src/lexer.ts` (works, 59/59, use as-is) and `src/cases.ts` (the corpus — the only instrument that
+can measure whether the vocabulary is good enough, re-labelled in step 2).
 
-`src/contract.ts`, `src/questions.ts`, `src/tracks.ts` and `results/` are spike-era and get deleted
-when the new query object lands.
+Step 1 added `src/etl.ts`, `src/bench.ts` and `spike.html`. Step 2 added `src/query.ts` (the query
+object and the whole vocabulary) and `src/corpus.ts` (the check).
+
+`src/contract.ts`, `src/questions.ts`, `src/tracks.ts`, `src/eval.ts`, `src/score.ts` and
+`results/` were deleted in step 2 — all six encoded the dead 27-field shape. The eval harness is
+rebuilt against the new object in step 4. Git has them at `3c7cacc`.
 
 ## Commands
 
 ```bash
 pnpm install
-pnpm eval -- --track classifier-dev   # all 61 cases, no key, no billing
-pnpm eval -- --dry                    # print every payload, call nothing, score the lexer
+pnpm etl          # JSON + CSV -> public/data/*.parquet. Its 14 asserts are the whole test suite
+pnpm corpus       # the 61 cases: valid, and every field demanded by a question or justified
+pnpm bench        # the same wasm the browser runs, timed, in Node
+pnpm dev          # then open /spike.html
 pnpm typecheck
 ```
+
+`data/` is git-ignored and is the one thing carried over from the old repo. If it is missing:
+`cp -R ../askcric/data .`
