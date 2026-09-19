@@ -27,12 +27,12 @@ it is a different category of UI. Every chip click and every keystroke can re-ru
 there are no spinners, no loading states, no debouncing, and no optimistic updates anywhere in the
 app.
 
-**First load costs roughly 5MB** — about 3MB of duckdb-wasm plus 1.81MB of Parquet — and nothing
+**First load costs roughly 5MB** — about 3MB of duckdb-wasm plus 1.88MB of Parquet — and nothing
 works until it lands. The browser cache makes this a once-per-user cost, and the chips UI can
 render while the engine loads behind it, but on a slow mobile connection the first visit is
 genuinely slow. This is the price.
 
-*Measured, step 1 (2026-09-20):* the estimate above was 13MB and the Parquet came in at 1.81MB,
+*Measured, step 1 (2026-09-20):* the estimate above was 13MB and the Parquet came in at 1.88MB,
 not ~10MB — zstd over dictionary-encoded columns does far better on this data than assumed.
 In a real browser: duckdb-wasm boots in 515ms and the three files fetch and register in 887ms, so
 first load is ~1.4s of setup before the first answer. Latency held: 2–19ms per query over 295,732

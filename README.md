@@ -3,11 +3,14 @@
 Ask questions about 19 seasons of IPL in plain English. One text box instead of twenty filtered
 pages.
 
-**Steps 1 and 2 are built:** the ETL and three Parquet files, the measurements that closed both
-gating unknowns (no server, 2–19ms queries), and a query object derived from the re-labelled
-61-question corpus. See `NOTES.md` for what was decided and why,
-`CONTEXT.md` for the vocabulary, `docs/adr/` for the two decisions worth arguing about, and
-`docs/diagram/` for the whole thing as one picture.
+**Build order steps 1 and 2 are done.** The ETL and the three Parquet files exist and reconcile,
+both gating unknowns are closed (there is no server, and queries run in 2–19ms), and the query
+object is derived from the re-labelled 61-question corpus. Step 3 is next — query object → chips
+→ SQL template — and at the end of it the product works with no model involved.
+
+`NOTES.md` is the source of truth for what was decided and why, `CONTEXT.md` is the vocabulary,
+`docs/adr/` holds the two decisions worth arguing about, and `docs/diagram/` is the whole design
+as one picture.
 
 ```bash
 cat docs/diagram/askcric-v2-flow.clipboard.json | pbcopy   # then paste into excalidraw.com
@@ -22,33 +25,39 @@ question
   │     names → ids via gazetteer · seasons, over windows, positions,
   │     qualifier floors, top-N via regex        MEASURED 59/59
   │
-  ├─▶ classifier     one call, ~12 enum decisions, each with a probability
+  ├─▶ classifier     one call, one enum decision per field, each with a probability
   │     the only model in the system, and the app works without it
+  │     NOT BUILT YET — step 4. Everything below already works without it.
   │
   ├─▶ QUERY OBJECT   the entire application state, in the URL
   │     { filters, groupBy, metric, dir, having, limit }
   │     text fills it · chips fill it · a link fills it
   │
   ├─▶ one SQL template over three Parquet files
-  │     SELECT {group}, {metrics} FROM {grain}
-  │     WHERE {filters} GROUP BY {group} HAVING {qualifier}
-  │     ORDER BY {sort} LIMIT {n}
+  │     SELECT {groupBy}, {metrics} FROM {grain}   ← the metric declares the grain
+  │     WHERE {filters} GROUP BY {groupBy} HAVING {having}
+  │     ORDER BY {metric} {dir} LIMIT {limit}
   │
   └─▶ duckdb-wasm in the browser → three views, chosen by result shape
 ```
 
 ## Three ideas, and that is the whole design
 
-**The database ships with the code.** Three Parquet files, 1.81MB, queried by duckdb-wasm in the
+**The database ships with the code.** Three Parquet files, 1.88MB, queried by duckdb-wasm in the
 page. The data is fixed until the next IPL, small, and public, so there is no server, no pool, and
 nothing to secure. Queries take 2–19ms, which means no spinners and no loading states anywhere.
 ADR 0001.
 
 **Three grains, one template.** A ball sits inside an innings sits inside a match, so a row can
-mean exactly three things — and that list is closed. `deliveries`, `innings_player`, `matches`.
-Every question compiles to the same SQL; only the grain and the expressions change. Cricket
-correctness (average divides by dismissals, strike-rate balls exclude wides, a bowler is charged
-wides and no-balls but not byes) lives in the metric expressions, written once and tested.
+mean exactly three things — and that list is closed. `deliveries` (295,732 rows),
+`innings_player` (33,576), `matches` (1,243). Every question compiles to the same SQL; only the
+grain and the expressions change, and the metric declares its own grain so a wrong pairing is
+unrepresentable. Cricket correctness (average divides by dismissals, strike-rate balls exclude
+wides, a bowler is charged wides and no-balls but not byes) lives in the metric expressions,
+written once and tested.
+
+Re-labelling the corpus held that list closed under real pressure: the twelve old `team_*`
+metrics turned out to be ordinary metrics with a different `GROUP BY`, not a fourth grain.
 
 **The query object is the app.** It sits in the URL and renders as editable chips. Typing replaces
 it; clicking a chip edits one field and never re-parses, so a correction cannot be re-broken. The
@@ -77,16 +86,37 @@ Partnerships, streaks, milestones — they need window functions over the delive
 get added when someone asks twice. Accounts and saved queries. Any attempt to generalise this to
 databases that change.
 
-## The spike that came first
+## Where it stands
 
-`src/` currently holds Phase 0: a 61-question labelled corpus, an eval harness, a deterministic
-lexer, and a classifier track that runs free against `classifier.dev`. It answered one question —
-can a classifier replace the LLM in the parse step — and the answer was yes: 95.1% field accuracy,
-monotonic calibration, and a lexer that is perfect and free. The corpus and the harness survive
-into v2 and are the reason any future claim about accuracy can be checked instead of argued.
+| | |
+|---|---|
+| `src/etl.ts` | Cricsheet JSON + the enrichment CSV → three Parquet files. Its 14 reconciliation asserts are the whole test suite |
+| `src/query.ts` | the query object and the entire vocabulary — 16 filters plus `groupBy`, `metric`, `dir`, `having`, `limit` |
+| `src/cases.ts` | 61 questions with hand-asserted query objects. The only instrument that can measure whether the vocabulary is too limiting |
+| `src/corpus.ts` | proves every field and enum value is demanded by a named question, or carries a written reason |
+| `src/lexer.ts` | names → ids, and the numeric extractors. Measured 59/59, used as-is |
+| `src/bench.ts`, `spike.html` | step 1's latency measurements, in Node and in a real page |
+
+Still to build: the SQL template and the chips (step 3), the classifier (step 4), the three views
+(step 5), and the interface proper (step 6).
+
+## Running it
 
 ```bash
 pnpm install
-pnpm eval -- --track classifier-dev   # all 61 cases, no key, no billing
-pnpm eval -- --dry                    # print every payload, call nothing, score the lexer
+pnpm etl          # → public/data/*.parquet, and 14 reconciliation asserts
+pnpm corpus       # the 61 cases: valid, and every field justified
+pnpm bench        # the same wasm the browser runs, timed, in Node
+pnpm dev          # then open /spike.html
+pnpm typecheck
 ```
+
+`pnpm etl` needs the raw Cricsheet data in `data/`, which is git-ignored because it is 104MB and
+re-downloadable. It is the one thing carried over from the older repo:
+
+```bash
+cp -R ../askcric/data .    # data/raw/ipl_json, data/raw/register, data/enrichment
+```
+
+Match data is from [Cricsheet](https://cricsheet.org) under ODC-BY, which requires attribution —
+the app must display it.

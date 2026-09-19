@@ -112,7 +112,7 @@ what the vocabulary is missing.
 ### The stack
 
 **16. duckdb-wasm in the browser, no server.** ADR 0001. Millisecond queries, static hosting,
-nothing to secure. **Measured:** ~5MB on first load (≈3MB wasm + 1.81MB Parquet), 2–19ms per
+nothing to secure. **Measured:** ~5MB on first load (≈3MB wasm + 1.88MB Parquet), 2–19ms per
 query.
 
 **17. Vite + React + TypeScript**, deployed as static files, and **zero serverless functions**.
@@ -194,9 +194,9 @@ carry a lesson: when a field scores badly, redesign the question before doubting
 descriptions are the entire accuracy lever on a zero-shot classifier.
 
 **The corpus is the instrument.** 61 questions with hand-asserted parses, built from real observed
-LLM failures. It is labelled against the old 27-field shape and needs re-labelling against the new
-~12-field object before it is worth anything — roughly an afternoon, and unavoidable, because
-without it "the vocabulary is too limiting" stays a feeling instead of a number.
+LLM failures. It was labelled against the old 27-field shape; step 2 re-labelled it against the new
+query object, which is what turns "the vocabulary is too limiting" from a feeling into a number.
+See *What step 2 found*.
 
 ---
 
@@ -206,8 +206,8 @@ without it "the vocabulary is too limiting" stays a feeling instead of a number.
 both the preflight and the real POST, accepts `content-type`, and rate-limits per client IP. The
 "at most one serverless function" in decision 17 is now zero.
 
-**The data is far smaller than assumed.** 1.81MB of Parquet, not ~10MB — `deliveries` 1.39MB,
-`innings_player` 389KB, `matches` 24KB. zstd over dictionary-encoded columns does the work that
+**The data is far smaller than assumed.** 1.88MB of Parquet, not ~10MB — `deliveries` 1.44MB,
+`innings_player` 414KB, `matches` 24KB. zstd over dictionary-encoded columns does the work that
 decision 2 predicted, more of it than predicted.
 
 **The latency story holds.** Warm medians over the real files: full scan 3.5ms · runs per season

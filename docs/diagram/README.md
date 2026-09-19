@@ -14,6 +14,9 @@ document. Read it in Excalidraw, or read this file.
 Regenerate both from `NOTES.md` if the design changes — the diagram is a view of the decision
 record, not a second source of truth. If they disagree, `NOTES.md` wins.
 
+**Last synced with `NOTES.md`: 2026-09-20**, after build order steps 1 and 2. The measured
+numbers, the query object shape, the stack card and the build order are current.
+
 ---
 
 ## What is on it
@@ -47,12 +50,13 @@ The vertical spine, each step arrowed to the next:
 - **Input** — a typed question, a clicked chip, or a pasted URL. All three produce a query object.
 - **Lexer** — deterministic, offline, free, and runs first. Gazetteer for names, regex for
   numbers. Measured 59/59. Whatever it resolves is never asked of the model.
-- **Classifier** — the only model in the system. ~12 enum decisions in one call, each with a
-  probability. Measured at 95.1% field accuracy with monotonic calibration.
+- **Classifier** — the only model in the system, and not built yet (step 4). One enum decision
+  per field in one call, each with a probability. The 95.1% field accuracy was measured against
+  the old 27-field shape and needs re-measuring: the two worst-scoring fields no longer exist.
 - **The query object** — the entire application state, in the URL. Shown as literal JSON.
 - **Compile** — one SQL template. The metric declares its own grain. Cricket correctness lives in
   the metric expressions.
-- **Run** — duckdb-wasm in the browser, single-digit milliseconds.
+- **Run** — duckdb-wasm in the browser. Measured 2–19ms per query.
 - **Render** — three views, chosen by the shape of the result.
 
 Beside the spine, five cards:
@@ -76,7 +80,8 @@ Five real questions, each with its actual query object. Read them in order:
 4. *Most centuries by an overseas batter* — the one that switches grain to `innings_player`, and
    the reason the third file exists.
 5. *Best economy by an overseas spinner against left-handers* — three `WHERE` clauses and a
-   `HAVING`.
+   `HAVING`. This one was **unsupported** under the old engine and is ordinary now, which is the
+   clearest single argument that the step 2 re-shape was worth doing.
 
 ### 4 · The decisions worth arguing about
 
@@ -85,4 +90,5 @@ corpus as the measuring instrument, the stack, and the three things still open.
 
 ### 5 · Build order
 
-Five steps. The spike first, because two unknowns gate everything and both are cheap to resolve.
+Six steps, with 1 and 2 marked done and step 3 flagged `<- YOU ARE HERE`. The spike came first
+because two unknowns gated everything; both are now resolved (no server, 2–19ms queries).
