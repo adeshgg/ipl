@@ -1,0 +1,23 @@
+{
+  "name": "askcric-v2-spike",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Phase 0 spike: is Jev accurate enough to replace the LLM in the AskCric NL->CricQuery step?",
+  "scripts": {
+    "eval": "tsx src/eval.ts",
+    "eval:jev": "tsx src/eval.ts --track jev",
+    "eval:all": "tsx src/eval.ts --track jev,llm-eval,generate-object",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ai": "^7.0.107",
+    "dotenv": "^17.2.3",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  }
+}
