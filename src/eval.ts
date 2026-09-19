@@ -75,7 +75,7 @@ async function mapLimit<T, R>(items: T[], n: number, fn: (item: T, i: number) =>
 }
 
 async function main() {
-  const needsGateway = tracks.some((t) => t !== "jev-direct");
+  const needsGateway = tracks.some((t) => t !== "jev-direct" && t !== "classifier-dev");
   if (needsGateway && !process.env.AI_GATEWAY_API_KEY) {
     console.error("AI_GATEWAY_API_KEY is not set. Put it in .env, or run --track jev-direct with TYPESAFE_API_KEY.");
     process.exit(1);

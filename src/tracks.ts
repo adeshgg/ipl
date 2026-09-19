@@ -14,7 +14,7 @@ import { z } from "zod";
 import { QUESTIONS, FIELD_KEYS, buildState, type FieldKey } from "./questions";
 import type { LexResult } from "./lexer";
 
-export type TrackName = "jev" | "jev-direct" | "llm-eval" | "generate-object";
+export type TrackName = "jev" | "jev-direct" | "classifier-dev" | "llm-eval" | "generate-object";
 
 export interface Answer { value: string; confidence: number | null }
 export interface TrackRun {
@@ -186,6 +186,7 @@ async function runJevDirect(model: string, lex: LexResult, raw: string, mask: bo
 export const MODELS: Record<TrackName, string> = {
   jev: process.env.JEV_MODEL ?? "typesafe-ai/jev",
   "jev-direct": process.env.JEV_DIRECT_MODEL ?? "jev-latest",
+  "classifier-dev": process.env.CLASSIFIER_TIER ?? "fast",
   "llm-eval": process.env.LLM_EVAL_MODEL ?? "anthropic/claude-haiku-4.5",
   "generate-object": process.env.LLM_OBJECT_MODEL ?? "google/gemini-2.5-flash",
 };
@@ -194,6 +195,93 @@ export function runTrack(track: TrackName, lex: LexResult, raw: string, mask: bo
   switch (track) {
     case "generate-object": return runGenerateObject(MODELS[track], lex, raw, mask);
     case "jev-direct":      return runJevDirect(MODELS[track], lex, raw, mask);
+    case "classifier-dev":  return runClassifierDev(MODELS[track], lex, raw, mask);
     default:                return runEvaluate(MODELS[track], lex, raw, mask);
+  }
+}
+
+/**
+ * Jev without a key — classifier.dev's multi-dimension endpoint.
+ *
+ * Same model family as the `jev` track (the service reports `jev-1.13.0`), but hosted free with no
+ * account: 3,000 fast classifications/minute, 20,000/day, counted per decision, per IP. A full
+ * 61-case run is 61 x 27 = 1,647 decisions, so roughly twelve full runs a day for nothing. That is
+ * what unblocks the spike while the Vercel Gateway wants paid credits.
+ *
+ * Two fidelity differences from `jev-direct`, both deliberate and both worth remembering when
+ * reading the numbers:
+ *   1. The wire format has no per-option `criteria`, only one `instructions` string per dimension.
+ *      The option descriptions are folded into that string in the same `option = description` form
+ *      the `generate-object` baseline uses, so the model still sees every word — just not in the
+ *      slot System One puts it in.
+ *   2. The endpoint caps a request at 20 dimensions, so our 27 fields go in two requests. The
+ *      questions are independent by construction (block-causal isolation means a question never
+ *      sees a sibling), so splitting them costs accuracy nothing; it costs one extra round trip and
+ *      re-encodes the state once.
+ *
+ * Tier is pinned to "fast" on purpose. The "smart" tier re-asks anything under 0.7 confidence of a
+ * reasoning LLM, which would silently turn this track into a Jev/LLM hybrid and destroy the very
+ * comparison the spike exists to make.
+ */
+const CLASSIFIER_URL = process.env.CLASSIFIER_URL ?? "https://classifier.dev/v1/classify";
+const CLASSIFIER_MAX_DIMS = 20;
+
+/** One dimension per field: the options as labels, the criteria folded into the instructions. */
+function toDimensions(keys: FieldKey[]): Record<string, { labels: string[]; instructions: string }> {
+  const out: Record<string, { labels: string[]; instructions: string }> = {};
+  for (const k of keys) {
+    const q = QUESTIONS[k];
+    if (q.type === "boolean") {
+      const c = q.criteria;
+      out[k] = {
+        labels: ["yes", "no"],
+        instructions: c ? `${q.instructions} yes = ${c.true} no = ${c.false}` : q.instructions,
+      };
+    } else {
+      const described = Object.entries(q.criteria).map(([o, d]) => `${o} = ${d}`).join("; ");
+      out[k] = { labels: Object.keys(q.criteria), instructions: `${q.instructions} Options: ${described}` };
+    }
+  }
+  return out;
+}
+
+const DIM_CHUNKS: FieldKey[][] = (() => {
+  const chunks: FieldKey[][] = [];
+  for (let i = 0; i < FIELD_KEYS.length; i += CLASSIFIER_MAX_DIMS) {
+    chunks.push(FIELD_KEYS.slice(i, i + CLASSIFIER_MAX_DIMS));
+  }
+  return chunks;
+})();
+
+interface ClassifierDimension { label?: string; confidence?: number; scores?: Record<string, number> }
+
+async function runClassifierDev(model: string, lex: LexResult, raw: string, mask: boolean): Promise<TrackRun> {
+  const started = performance.now();
+  const state = JSON.stringify(buildState(lex, raw, mask));
+  const answers: Partial<Record<FieldKey, Answer>> = {};
+  try {
+    for (const chunk of DIM_CHUNKS) {
+      const res = await fetch(CLASSIFIER_URL, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ items: [state], dimensions: toDimensions(chunk), tier: model }),
+      });
+      if (!res.ok) {
+        return { answers, ms: performance.now() - started, inputTokens: null, outputTokens: null,
+                 error: `HTTP ${res.status}: ${(await res.text()).slice(0, 200)}` };
+      }
+      const body = (await res.json()) as { results?: { dimensions?: Record<string, ClassifierDimension> }[] };
+      const dims = body.results?.[0]?.dimensions ?? {};
+      for (const k of chunk) {
+        const d = dims[k];
+        if (d?.label == null) continue;
+        answers[k] = { value: d.label, confidence: d.scores?.[d.label] ?? d.confidence ?? null };
+      }
+    }
+    // The service bills in classifications, not tokens, so there is no token count to report.
+    return { answers, ms: performance.now() - started, inputTokens: null, outputTokens: null };
+  } catch (e) {
+    return { answers, ms: performance.now() - started, inputTokens: null, outputTokens: null,
+             error: e instanceof Error ? e.message : String(e) };
   }
 }

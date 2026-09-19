@@ -1,241 +1,244 @@
-# AskCric v2 — decision log
+# AskCric v2 — decision record
 
-**Status: nothing here is finalized.** This is the record of one working session (2026-09-19). Every
-decision below is provisional and several are explicitly blocked on evidence we could not yet
-collect. Read this before touching anything; it exists so the next session does not re-derive it.
+Design settled 2026-09-19. Nothing is built yet. This file records what was decided and why;
+`CONTEXT.md` holds the vocabulary, `docs/adr/` holds the two decisions that will look wrong in
+three months, and `docs/diagram/` holds the whole thing as one picture.
+
+**This is a new project.** There is an earlier version of this idea in another repo. It is not a
+reference, not a source of code, and not a standard to match — the only thing carried over is the
+raw data and the labelled corpus. Nothing below should be read as a port of anything.
+
+**The problem:** a fixed cricket dataset, queried in natural language, instead of a site with
+twenty pages and twenty filters.
+
+**The shape:** three Parquet files, one SQL template, a query object that lives in the URL, and a
+classifier used in exactly one place.
 
 ---
 
-## 0. Where we are
+## What was decided
 
-Phase 0 of a possible rebuild: a spike that asks one question — **can a classifier replace the LLM
-in the NL→query step?** Nothing else is built. No database, no engine, no UI.
+### The data
 
-| | state |
+**1. Three grains, and only three.** Cricket nests a ball inside an innings inside a match, so
+there are exactly three things a row can mean: `deliveries` (~295,732 rows), `innings_player`
+(~35,000), `matches` (1,243). This list is closed — no future question adds a fourth, because
+there is nothing else to nest. Definitions in `CONTEXT.md`.
+
+`innings_player` exists because centuries, fifties, highest score, best figures and five-wicket
+hauls are properties of an innings, not of a ball. No ball knows it was part of a century, so no
+amount of cleverness computes them while grouping ball rows.
+
+**2. Denormalised on purpose.** Every ball row carries the batter's attributes and the bowler's
+attributes already flattened onto it. Columnar dictionary encoding makes the repeated strings
+nearly free, and it removes every JOIN.
+
+**What this does not fix:** it does not remove the subject-versus-opponent ambiguity. "Kohli
+against left-arm pace" and "Chahal against left- and right-handers" produce the *same* `WHERE`
+clause and differ only in `GROUP BY`. Something still has to read English and decide which. The
+ambiguity moved from the schema into one field; it did not disappear. Any claim that flattening
+"makes the question disappear" is wrong and should not be repeated.
+
+**3. One ETL script, TypeScript, idempotent.** Reads the Cricsheet JSON and the enrichment CSV,
+writes three Parquet files. No ORM, no migrations, no Docker, no `schema.sql`. The scrape is
+already done and must never be re-run.
+
+Its test is the reconciliation numbers, as asserts: 1,243 matches · 2,514 innings · 295,732
+deliveries · 14,705 wickets · 964 people · 36 venues · 15 franchises · 19 seasons. Spot checks:
+Kohli 9,336 runs, Chahal 233 wickets, SRH 287 in 2024. After enrichment: 866 batting hands · 798
+bowling styles · 896 nationalities.
+
+**4. Batting position is computed at ingest**, as an integer column on the ball row — not derived
+at query time. Same for anything else that would otherwise need a window function to recover.
+Precomputing offline against immutable data is the cheapest trade in the project.
+
+### The query
+
+**5. One SQL template.** `SELECT {group}, {metrics} FROM {grain} WHERE {filters} GROUP BY {group}
+HAVING {qualifier} ORDER BY {sort} LIMIT {n}`. Cricket correctness lives in the metric
+expressions, written once, tested individually.
+
+**6. The grain is declared by the metric**, not chosen by a classifier and not looked up in a
+second table: `{ sql: 'MAX(runs)', from: 'innings_player' }`. A mismatched combination is
+unrepresentable rather than merely unlikely.
+
+**7. The query object is the application state.** It lives in the URL. Text fills it, chips fill
+it, a link fills it; everything downstream reads it. Shareable, bookmarkable, diffable, testable
+without a browser.
+
+**8. One nullable `metric` field, not a list.** There are two different things here: the *named
+metric* (what you sort by — often absent, as in "Kohli vs left-arm pace") and the *display bundle*
+(which columns appear — never absent). Only the first is a judgement call. The bundle is a static
+default per role, and role derives from which filter the person landed in: a person in `batter`
+means batting columns.
+
+### The model
+
+**9. Fixed vocabulary, not text-to-SQL.** ADR 0002. The short version: the cricket rules are not
+in the schema, a model writing raw SQL will return numbers that are plausible and wrong, and
+generated SQL cannot be scored against a corpus.
+
+**10. A model is used in exactly one place: the text box.** Free typing over phrasings nobody
+anticipated is the only part of this system that genuinely needs one. Everything else was pushed
+into regex, gazetteers, static defaults, and `if` statements on the result shape.
+
+**11. The classifier never picks the UI.** The result's shape already determines the view — one
+row is a stat line, rows keyed by a person or team are a ranked table, rows keyed by season or
+over are a chart. Three `if`s. Asking a model is asking a question we already have the answer to.
+
+**12. The lexer runs first and owns what it can.** Names resolve through a gazetteer over the 964
+people, 15 teams and 36 venues. Seasons, over windows, batting positions, qualifier floors and
+top-N are regexes. **Measured: 59/59 on all five numeric fields.** Nothing the lexer resolves is
+ever asked of the model.
+
+### The interface
+
+**13. Chips are the substrate, not a fallback.** Every set field renders as an editable chip. The
+menu to add one is built from the schema, so it covers the whole query space without per-query UI.
+Low classifier confidence just means a chip opens pre-expanded showing the alternatives it was
+torn between — that is the entire "needs confirmation" feature, for free.
+
+**14. Typing replaces everything; a chip edits one thing.** Two writers, one object, no merge. A
+chip edit writes straight to the query object and never re-parses, so a correction cannot be
+re-broken by the parser. Retyping discards chip edits, which is fine, because the user did it on
+purpose. There is no "which fields did the user touch" hidden state.
+
+**15. Nothing fillable means nothing runs.** If the classifier cannot fill anything above
+threshold — "who was the best captain" — the app lands on the chips with the query
+**unexecuted**: an empty state and an open query builder. Never a confident table answering a
+question nobody asked, and never a dead-end refusal. This is also the cheapest way to discover
+what the vocabulary is missing.
+
+### The stack
+
+**16. duckdb-wasm in the browser, no server.** ADR 0001. Single-digit millisecond queries, static
+hosting, nothing to secure. Costs ~13MB on first load.
+
+**17. Vite + React + TypeScript**, deployed as static files, plus **at most one** serverless
+function. `api.typesafe.ai` requires a bearer token, which cannot ship in a static site;
+`classifier.dev/v1/classify` sends no auth header, so the browser may be able to call it directly.
+Untested — check CORS during the spike. If it works, there is no server at all.
+
+**18. This repo, not a new one.** The corpus and the eval harness are the two assets that are
+expensive to rebuild. `src/lexer.ts` is a working drop-in. `contract.ts`, `questions.ts`,
+`tracks.ts` and `results/` get deleted when the new query object lands.
+
+### The look and feel
+
+**19. The interface is a first-class goal, not a coat of paint.** "Functional" is not the bar.
+This should be genuinely nice to use, and that is part of why the project exists.
+
+- **motion.dev** is the animation library.
+- **No spinners, anywhere.** Queries take single-digit milliseconds, so there is nothing to wait
+  for. Transitions carry the feedback that a loading state would otherwise carry. The one real
+  wait is the first-load Parquet fetch, and that gets a proper designed state rather than a
+  throbber.
+- **Chips must feel physical.** They are the primary interaction surface — adding, dropping,
+  editing, and correcting them is the app. This is where the animation budget goes.
+- **Keyboard-first.** The text box and the chip menu should both be fully operable without a
+  mouse.
+- **`prefers-reduced-motion` respected everywhere.**
+- Empty, first-load, and error states are designed, not afterthoughts. Decision 15 makes the
+  empty state a *feature* — it is the query builder — so it deserves real attention.
+
+Load the `emil-design-engineering` skill before building UI. It covers interaction polish,
+accessibility, touch targets, easing, and reduced-motion. There is no motion.dev-specific skill
+installed; add one if the need shows up.
+
+---
+
+## What is explicitly not being built
+
+**Partnerships, streaks, milestones.** They need window functions over the delivery stream rather
+than the aggregate template. Ship without them and say so. Add each when someone asks twice — the
+`innings_player` grain makes partnerships cheap when that day comes, since a `stand_index` column
+drops straight into it.
+
+**Accounts, saved queries, anything needing a write.** The day a write arrives, add Postgres for
+that and leave the cricket data in Parquet.
+
+**Generalisation to changing databases.** Dropped deliberately. Every load-bearing choice here is
+the opposite of generalisable — a hand-flattened table, hand-written cricket metrics, a cricket
+gazetteer, a fixed vocabulary. The thing that transfers is the *pattern*, not the code, and the
+pattern is learned by building it concretely once.
+
+**LLM-written SQL as an escape hatch.** Correct shape, wrong time. Build it only when the corpus
+shows the ceiling is real. See ADR 0002.
+
+---
+
+## What the spike measured
+
+The Phase 0 spike asked whether a classifier can replace an LLM in the parse step. Three results
+survive into v2:
+
+**The lexer is free and perfect.** 59/59 on seasons, over windows, batting positions, qualifier
+floors and top-N — including four cases that were real observed LLM failures. This is the finding
+that justifies the split, and it is independent of how any model scores.
+
+**Jev via `classifier.dev`, all 61 cases:** 95.1% field accuracy over 1,595 decisions, 25/61 exact,
+~1.1s per case, no errors, no key, no billing.
+
+**Calibration is monotonic and steep:** 34% correct below 0.60, 89.8% at 0.90–0.95, 98.9% above
+0.95. The confidence number is load-bearing, which is what makes decision 13 work. At T=0.90 only
+23% of cases clear every field — under the old design that was a failure; under decision 13 it
+means 77% of questions have a chip worth highlighting.
+
+The weakest fields were `matchupSplit` (72.9%) and `compareMode` (78.0%), and the dominant failure
+was reading "X vs left-arm pace" as a comparison rather than a matchup. Both fields are gone in
+the new shape — they collapse into `groupBy` — so those numbers do not carry forward. They do
+carry a lesson: when a field scores badly, redesign the question before doubting the model. Option
+descriptions are the entire accuracy lever on a zero-shot classifier.
+
+**The corpus is the instrument.** 61 questions with hand-asserted parses, built from real observed
+LLM failures. It is labelled against the old 27-field shape and needs re-labelling against the new
+~12-field object before it is worth anything — roughly an afternoon, and unavoidable, because
+without it "the vocabulary is too limiting" stays a feeling instead of a number.
+
+---
+
+## Build order
+
+Two unknowns gate everything, and they are both cheap to resolve.
+
+**1. The spike — one afternoon.** Write the ETL script, produce the three Parquet files, load them
+in a blank page, and run the ugliest query available: `GROUP BY batter` over 295k rows with three
+filters and a `HAVING`. Print the milliseconds. In the same sitting, check whether
+`classifier.dev` allows a browser origin. Those two answers decide whether there is a server and
+whether the latency story holds.
+
+**2. Re-label the corpus** against the new query object. Do this before writing the vocabulary, not
+after — the rule is that an enum value exists only because a real question demanded it.
+
+**3. Query object → chips → SQL template.** The substrate, in that order, with no model involved.
+At the end of this step the product works: typing nothing, clicking chips, getting answers.
+
+**4. Wire the classifier into the text box.** Same week, not the same quarter. It must remain
+removable — if the classifier is deleted the app still works, which is the property that keeps it
+off the critical path.
+
+**5. The three views.** Stat line, ranked table, chart, chosen by result shape.
+
+**6. Make it feel good.** Decision 19. Motion on the chips, the designed first-load state, the
+keyboard paths, the empty state. This is a named step, not a polish pass that gets cut — the
+interface being genuinely nice is part of why this project exists.
+
+Stop after 6 and use it before deciding anything else.
+
+---
+
+## Where everything lives
+
+| file | what it is |
 |---|---|
-| Deterministic lexer | built, **100% on all 5 numeric fields across 59/59 cases** |
-| 27-question decision set | built, typechecks, dry-run verified |
-| Corpus (61 asserted cases) | ported verbatim from askcric `test/nl-cases.ts` |
-| Jev track | **blocked** — Vercel Gateway free tier rate-limits it to ~0 calls |
-| `generate-object` baseline | ran 4 of 61 before throttling; 95.4% field accuracy |
-| `llm-eval` track | **broken by design** — see §6 |
-| Go / no-go decision | **not made** |
+| `NOTES.md` | this file — the 19 decisions, what is not being built, the build order |
+| `CONTEXT.md` | the glossary. Grain, filter vs group, and the cricket definitions that are counterintuitive |
+| `docs/adr/0001-*` | the database runs in the browser — the trade, and what would reverse it |
+| `docs/adr/0002-*` | fixed vocabulary, not text-to-SQL — the trade, and what would reverse it |
+| `docs/diagram/` | the whole design as one Excalidraw canvas, plus a written walkthrough |
+| `src/cases.ts` | the 61-question labelled corpus. The measuring instrument. Needs re-labelling (build order step 2) |
+| `src/lexer.ts` | the deterministic extractor. Works, 59/59, survives into v2 as-is |
+| `src/eval.ts`, `src/score.ts` | the eval harness. Survives |
+| `src/contract.ts`, `src/questions.ts`, `src/tracks.ts`, `results/` | spike-era, delete when the new query object lands |
 
----
-
-## 1. What Jev actually is
-
-From the launch post and docs (typesafe.ai, docs.typesafe.ai, Vercel AI Gateway):
-
-- A **"System One model"** — built for fast structured decisions, not generation. Max output tokens
-  is literally **0**; it emits typed values plus probability distributions, never text.
-- Three primitives: **Noul** (yes/no + P(true)), **Choice** (pick one from a set you define, get the
-  full distribution), **Score** (ordered rubric). Options are defined at call time — **no
-  fine-tuning, zero-shot over your schema**.
-- **Many questions in one call.** Their cookbook runs 13 questions in one request at ~10x the speed
-  and ~12x the cost of separate calls.
-- Claims: 70–500ms end to end, 40–200x faster than frontier LLMs on comparable tasks, $0.042/MTok
-  input, output tokens free, cardinality up to 255 per choice, 32k context.
-- Training method is called RLCD (Reinforcement Learning for Calibrated Decisions). No published
-  parameter count, architecture, benchmarks, or training-data source — the FAQ has
-  "Where does our training data come from?" as an *unanswered* header.
-
-**Why it is fast:** no autoregressive decode loop. An LLM pays a full forward pass per output token,
-serialized. Jev does one forward pass and emits all answers at once — so latency doesn't scale with
-how many questions you ask, and there are no output tokens to meter.
-
-**Does it reason?** No. No chain of thought, nowhere to put one. Fixed compute budget per call. That
-is a scope restriction, not a free upgrade: it works for judgements a competent human makes at a
-glance, and will not do multi-step derivation or planning.
-
-**Where the intelligence comes from:** (a) the forward pass itself — semantic understanding lives in
-the weights, autoregression is what *extends* it over serial steps, not what creates it; (b) almost
-certainly distillation from a frontier teacher (the unanswered training-data question is the tell).
-
-**Caveat to carry forward:** "can't hallucinate" means *can't emit an off-schema value*. It can still
-be confidently wrong. Type safety ≠ correctness. Do not repeat their framing uncritically.
-
----
-
-## 2. The central architectural decision (provisional)
-
-The first instinct was "classify the question into a preset of query types." **That was rejected.**
-`CricQuery` is compositional — 50 metrics × 25 filter fields × 4 roles × 3 compare modes × 5 special
-modes. It cannot be enumerated as templates; you'd handle the demos and fall off a cliff on the tail.
-
-**What we're testing instead:** don't classify the *question* into a query — decompose the *query
-object* into ~27 independent small decisions and ask them all in one call. `QueryDraft` already has
-exactly this shape. Every field fits inside the 255-option limit with room to spare.
-
-```
-question
-  │
-  ├─▶ [A] LEXER — free, deterministic, offline
-  │     entity masking (964-name gazetteer → <PLAYER_1>)
-  │     seasons · over windows · batting positions · qualifier floors · top-N
-  │
-  ├─▶ [B] CLASSIFIER — 27 typed questions, one call
-  │     family · metric · direction · grain · compareMode · subjectRole
-  │     6 context filters · 5 subject attributes · 5 opponent attributes
-  │     matchupSplit · matchInsight · unsupported
-  │
-  ├─▶ [C] ASSEMBLE + GATE
-  │     Zod-validate; drop fields the family doesn't permit
-  │     min(confidence) low → ask the user, or escalate to an LLM
-  │
-  └─▶ [D] COMPILE → SQL → rows → present   (ported, not rewritten in the spike)
-```
-
-### Sub-decisions made
-
-**2.1 Entities never reach the model.** 964 players exceed any option limit, and a gazetteer + fuzzy
-match over a static universe already beats an LLM at this (askcric `src/resolver.ts`, proven by
-`test/resolver.test.ts`). Masking also makes classification strictly easier — the model needs to know
-a `<PLAYER>` sits on the bowling side of an opponent cue, not who they are. `--raw` measures the
-delta; **not yet measured.**
-
-**2.2 Numbers never reach the model either.** Seasons, over windows, positions, qualifier floors and
-top-N are regexes. In askcric these exist as *repair passes over LLM output* (`src/normalize.ts`,
-11 passes); here they're promoted to the primary extractor. **This is the strongest result so far —
-100%, free, including four cases that were real observed LLM failures.**
-
-**2.3 `direction` replaced `rank.dir`.** Asking "does this want the numerically highest or lowest
-value?" sidesteps the observed polarity bug entirely ("best economy" wants the *lowest* number).
-`rank.dir` is then derived against the metric's natural direction — pure function, no model.
-
-**2.4 One flat call, not a hierarchy — for now.** The `metric` question carries ~50 options and is
-the most likely accuracy sink. Splitting into family→metric costs a second round trip, so it's worth
-paying only if the data says so. `metricFamily` is asked *alongside* `metric` precisely so conditional
-accuracy is measurable from a single run. **Undecided, pending data.**
-
-**2.5 Calibration is the real product win, not speed.** AskCric's north star is "never quietly answer
-a different question." Today `needsConfirmation` fires only on *entity* ambiguity. Per-field
-probabilities extend that to *intent* ambiguity. You cannot build this on a generating LLM — its
-output carries no honest uncertainty. If calibration turns out flat, the whole design collapses back
-to "just use an LLM," which is why the escalation-gate table is the decisive output.
-
----
-
-## 3. Storage: DuckDB over Postgres (leaning, not locked)
-
-295,732 deliveries is small. DuckDB is columnar OLAP, would beat Postgres on these aggregations,
-embeds in-process (no Docker, no pool, no `DATABASE_URL`), and ships as one committed ~30MB file.
-
-**Cost:** read-only wall #4 changes shape — from a DB role with `GRANT SELECT` to a read-only
-connection handle. That is a genuinely weaker wall. Walls #1–#3 (unrepresentable writes, compiler
-emits only SELECT/WITH, keyword allowlist) are unaffected.
-
-**Open:** build on Postgres first so old-vs-new differential testing is trivial, then swap? Or go
-straight to DuckDB and diff via exported fixtures?
-
-## 4. Ingestion: TypeScript, no scraping (user decision)
-
-Confirmed by the user this session:
-- Source data already exists — Cricsheet JSON (1,243 matches) **plus** the committed enrichment CSV
-  (`data/enrichment/person_enrichment.csv`). The Wikidata/Wikipedia scrape is **done and must not be
-  re-run**; just merge the CSV in.
-- The ETL is to be **strictly TypeScript**. The existing `etl/*.py` (ingest, canonical, enrich) gets
-  reimplemented, not ported wholesale.
-- Reconciliation targets to hold: 1,243 matches · 2,514 innings · 295,732 deliveries · 14,705 wickets
-  · 964 people · 36 venues · 15 franchises · 19 seasons. Sanity: Kohli 9,336 runs, Chahal 233 wickets,
-  SRH 287 in 2024. After enrichment: 866 batting hands · 798 bowling styles · 896 nationalities.
-
-**Not started.** Deliberately sequenced after the spike.
-
-## 5. The engine (`src/compiler.ts`) — undecided
-
-1,133 lines, 15 compile paths, held in place by `test/golden.ts` (543 lines). This is the crown
-jewels *and* the part the user reports having lost the thread on. Options on the table, none chosen:
-
-- **(a) Rewrite per family, diffed against the old engine on the same DB** — slowest, but you end up
-  genuinely owning the cricket rules, with zero correctness regression. Differential testing against
-  the running system is what makes rewriting 1,133 lines of semantics safe rather than reckless.
-- **(b) Port as-is** — fastest, but the opaque part stays opaque.
-- **(c) Port the 4 core families, rewrite the 5 special paths** (matchup_agg, milestone, partnership,
-  streak, team_innings) — that's where most of the opacity lives.
-
-**This was never answered. It is the biggest open decision in the rebuild.**
-
----
-
-## 6. Blockers hit this session
-
-**6.1 Vercel AI Gateway billing.** Two walls, in order:
-1. *"AI Gateway requires a valid credit card on file"* — cleared by adding a card.
-2. *"Free tier requests on this model are rate-limited. Upgrade to paid credits"* — **still
-   blocking.** Affects every model, not just Jev: the Gemini baseline throttled after 4 of 61 cases,
-   and a single isolated Jev call is refused. **Needs a paid top-up.** The full three-way run is
-   ~122 calls at ~130 input tokens each — cents, not dollars.
-
-**6.2 The `llm-eval` control track does not work through the Gateway.**
-*"Model 'anthropic/claude-haiku-4.5' is a language model, not an evaluation model."* Vercel exposes
-only Jev via `experimental_evaluate`. Running the identical question set through an LLM requires
-`anthropic.evaluationModel(...)` from `@ai-sdk/anthropic` and a direct `ANTHROPIC_API_KEY`.
-
-This matters more than it looks: `llm-eval` was the control separating **"Jev is good"** from
-**"the decomposition is good"** — very different implications for the rebuild. Fallback is that
-`generate-object` already answers the identical 27 fields with identical descriptions, so it *is* a
-decomposition control; the only loss is per-field probability, which LLMs don't give honestly anyway.
-**Undecided: wire the real track with a direct Anthropic key, or drop it.**
-
----
-
-## 7. Results so far
-
-**Deterministic lexer — complete, 100%:**
-```
-seasons 59/59 · overRange 59/59 · battingPositions 59/59 · minQualifier 59/59 · limit 59/59
-```
-Includes four cases that were *real observed LLM failures* (Gemini + Groq, 2026-06-27): a stale
-"last 3 seasons" window, a dropped `minQualifier`, a dropped `battingPositions`, and range endpoints
-instead of the full list. **AskCric currently pays a model for accuracy that is free.** This finding
-is independent of how Jev scores and already justifies the lexer/classifier split.
-
-**Gemini `generate-object`, 4 of 61 cases:** 95.4% field accuracy, 0/4 exact.
-
-Both failure modes were informative, and **one was our bug, not the model's**:
-
-- `metricFamily: batting ≠ none` (×4) — **our ground truth was wrong.** It derived `metricFamily`
-  purely from a named metric, so "Virat Kohli vs left-arm pacers" expected `none`. Gemini said
-  `batting`, which is right: when no metric is named the family is implied by the subject's role.
-  **Fixed** — now falls back to `subjectRole`.
-- `oppBowlerSpinType: finger ≠ none` — the model read "left-arm spin" as orthodox/finger. Defensible
-  cricket, but the contract deliberately distinguishes plain "left-arm spin" (`spinType` unset) from
-  "left-arm orthodox" (`finger`). **Fixed by tightening the option description**, not by blaming the
-  model.
-
-The pattern to carry forward: when a field scores badly, **redesign the question before doubting the
-model.** Option descriptions are the entire accuracy lever on a zero-shot classifier.
-
----
-
-## 8. Decision rule, written before seeing the numbers
-
-Recorded up front so it can't be rationalised after the fact:
-
-- **Go** — Jev within ~5 points of the LLM control on field accuracy, calibration monotonic, and a
-  gate at T≈0.9 keeps ≥70% of traffic on the fast path.
-- **Go, restructured** — accuracy is carried by one or two fields (almost certainly `metric`). Split
-  those hierarchically and re-run before deciding.
-- **No go** — calibration is flat, or Jev trails badly on the opponent-vs-subject fields. That
-  distinction is what the whole corpus turns on; a classifier that can't make it isn't a classifier
-  for this problem.
-
----
-
-## 9. Next session — do these in order
-
-1. **Top up Vercel credits**, then `pnpm eval -- --track jev,generate-object`. Everything else waits
-   on this number.
-2. Decide the `llm-eval` control: direct Anthropic key, or drop it.
-3. Read the report in this order: escalation gate → calibration → weakest fields → exact parse.
-4. Run `--raw` to measure what entity masking is worth.
-5. Only then: answer §5 (engine port vs rewrite) and §3 (Postgres-first vs straight to DuckDB).
-
-## 10. Known gaps in the spike itself
-
-- Gazetteer is ~70 hand-written names, not the 964-name DB index. A miss is non-fatal (name stays
-  unmasked). Real resolver already exists in askcric `src/resolver.ts`.
-- Corpus has **no season-grain cases**, so `grain` is only tested for over-firing. Worth adding.
-- `generate-object` returns no per-field probability. That absence is the finding, not a bug.
-- Cold-call latency through the Gateway vs the 70–500ms claimed direct: **unmeasured.**
+If the diagram and `NOTES.md` disagree, `NOTES.md` wins.
