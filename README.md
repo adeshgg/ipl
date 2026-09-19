@@ -94,11 +94,16 @@ databases that change.
 | `src/query.ts` | the query object and the entire vocabulary — 16 filters plus `groupBy`, `metric`, `dir`, `having`, `limit` |
 | `src/cases.ts` | 61 questions with hand-asserted query objects. The only instrument that can measure whether the vocabulary is too limiting |
 | `src/corpus.ts` | proves every field and enum value is demanded by a named question, or carries a written reason |
+| `src/sql.ts` | the query object → one SQL string. The only place SQL is assembled |
+| `src/sqlcheck.ts` | compiles all 61 questions and runs them against the real Parquet |
+| `src/app.tsx` | the chips, the URL, the answer. Every chip is generated from the schema |
+| `src/db.ts` | duckdb-wasm and the three Parquet files, booted once |
+| `src/smoke.ts` | drives the built app in headless Chrome and checks it against the Node answer |
 | `src/lexer.ts` | names → ids, and the numeric extractors. Measured 59/59, used as-is |
 | `src/bench.ts`, `spike.html` | step 1's latency measurements, in Node and in a real page |
 
-Still to build: the SQL template and the chips (step 3), the classifier (step 4), the three views
-(step 5), and the interface proper (step 6).
+Still to build: the classifier (step 4), the three views (step 5), and the interface proper
+(step 6).
 
 ## Running it
 
@@ -106,17 +111,33 @@ Still to build: the SQL template and the chips (step 3), the classifier (step 4)
 pnpm install
 pnpm etl          # → public/data/*.parquet, and 14 reconciliation asserts
 pnpm corpus       # the 61 cases: valid, and every field justified
+pnpm sql          # the same 61, compiled to SQL and run against the Parquet
+pnpm smoke        # the built app in headless Chrome: same question, same number
 pnpm bench        # the same wasm the browser runs, timed, in Node
-pnpm dev          # then open /spike.html
+pnpm dev          # the app, at /. /spike.html is still step 1's measurement page
+pnpm build        # dist/ — the entire deployment, static files only
 pnpm typecheck
 ```
 
-`pnpm etl` needs the raw Cricsheet data in `data/`, which is git-ignored because it is 104MB and
-re-downloadable. It is the one thing carried over from the older repo:
+`public/data/*.parquet` is committed — 1.8MB, and the only reason a fresh clone can run anything,
+since the 104MB of raw Cricsheet JSON it is built from is not in git. Re-run `pnpm etl` only when
+the ETL itself changes; the scrape is done and must never be re-run.
+
+`pnpm etl` needs that raw data in `data/`. It is the one thing carried over from the older repo:
 
 ```bash
 cp -R ../askcric/data .    # data/raw/ipl_json, data/raw/register, data/enrichment
 ```
 
+## Deploying
+
+`pnpm build` writes `dist/` — HTML, JS, CSS, the duckdb wasm, and the three Parquet files copied
+out of `public/`. That directory is the entire deployment: static files, no server, no serverless
+functions, no build step on the host. The 104MB of raw Cricsheet JSON is an input to `pnpm etl`
+and never goes near it.
+
+A first visit transfers ~9.4MB compressed, most of it duckdb-wasm, and caches. Serve it with gzip
+or brotli on — uncompressed the wasm alone is 33MB.
+
 Match data is from [Cricsheet](https://cricsheet.org) under ODC-BY, which requires attribution —
-the app must display it.
+the app displays it in the footer.

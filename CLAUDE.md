@@ -3,21 +3,24 @@
 Ask questions about 19 seasons of IPL in plain English. One text box instead of twenty filtered
 pages.
 
-**Status: build-order steps 1 and 2 done (2026-09-20).** The ETL and the three Parquet files exist
-and reconcile, both gating unknowns are closed (no server, latency holds), and the query object in
-`src/query.ts` is derived from the re-labelled corpus. The next task is build-order step 3 —
-query object → chips → SQL template, with no model involved. At the end of step 3 the product
-works: click chips, get answers, no classifier anywhere.
+**Status: build-order steps 1, 2 and 3 done (2026-09-20).** The ETL and the three Parquet files
+exist and reconcile, the query object in `src/query.ts` is derived from the re-labelled corpus,
+and the product now works with no model in it: `pnpm dev`, click chips, get answers. The next task
+is build-order step 4 — wire the classifier into the text box.
 
-**Picking up step 3.** `src/query.ts` is the contract — the SQL template fills its six slots and
-nothing else. The metric declares its own grain (`grainOf`), so `FROM` is never a decision.
-`METRICS` currently carries `grain`/`family`/`lowerBetter`/`desc` but no SQL; step 3 adds the
-expression to each entry, which is where cricket correctness lives (average divides by
-dismissals, strike-rate balls exclude wides, a bowler is charged wides and no-balls but not byes
-or leg-byes, super overs excluded unless asked). Two filters need care: `over` is 1-indexed as a
-human says it and the data is 0-indexed, and `result` means "the side the subject was playing
-for won", so it compiles against `batting_team` or `bowling_team` depending on which filter is
-set. `pnpm corpus` must still pass when you are done.
+**Picking up step 4.** The classifier fills the query object from free text, and it must stay
+removable — delete it and the chips still work, which is the property that keeps it off the
+critical path. The eval harness was deleted in step 2 and gets rebuilt here against the new
+object; git has the old scoring and calibration logic at `3c7cacc`. `src/lexer.ts` runs first and
+owns what it can (59/59 on the five numeric fields), so nothing it resolves is ever asked of the
+model. `classifier.dev/v1/classify` takes no key and allows any browser origin — measured, step 1.
+
+**When you touch the SQL.** `src/sql.ts` assembles it and holds no cricket; every expression lives
+on its metric in `query.ts`. Two traps have `pnpm sql` asserts on the generated text because no
+answer looks wrong when they break: `over` is 1-indexed as a human says it and 0-indexed in the
+data, and `result` means "the side the subject was playing for won", so it compiles against
+`batting_team` or `bowling_team` depending on the subject. `pnpm corpus` and `pnpm sql` must both
+pass when you are done.
 
 ## Read these first, in this order
 
@@ -88,7 +91,9 @@ Vite + React + TypeScript, deployed as static files. **Zero serverless functions
 can measure whether the vocabulary is good enough, re-labelled in step 2).
 
 Step 1 added `src/etl.ts`, `src/bench.ts` and `spike.html`. Step 2 added `src/query.ts` (the query
-object and the whole vocabulary) and `src/corpus.ts` (the check).
+object and the whole vocabulary) and `src/corpus.ts` (the check). Step 3 added `src/sql.ts` (the
+compiler), `src/sqlcheck.ts` (its check), and the app itself — `index.html`, `src/main.tsx`,
+`src/app.tsx`, `src/db.ts`, `src/ui.css`.
 
 `src/contract.ts`, `src/questions.ts`, `src/tracks.ts`, `src/eval.ts`, `src/score.ts` and
 `results/` were deleted in step 2 — all six encoded the dead 27-field shape. The eval harness is
@@ -100,8 +105,11 @@ rebuilt against the new object in step 4. Git has them at `3c7cacc`.
 pnpm install
 pnpm etl          # JSON + CSV -> public/data/*.parquet. Its 14 asserts are the whole test suite
 pnpm corpus       # the 61 cases: valid, and every field demanded by a question or justified
+pnpm sql          # the same 61, compiled to SQL and run against the Parquet
+pnpm smoke        # the built app in headless Chrome: same question, same number
 pnpm bench        # the same wasm the browser runs, timed, in Node
-pnpm dev          # then open /spike.html
+pnpm dev          # the app, at /. /spike.html is still step 1's measurement page
+pnpm build        # dist/ — the entire deployment, static files only
 pnpm typecheck
 ```
 

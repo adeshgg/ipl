@@ -27,8 +27,8 @@ it is a different category of UI. Every chip click and every keystroke can re-ru
 there are no spinners, no loading states, no debouncing, and no optimistic updates anywhere in the
 app.
 
-**First load costs roughly 5MB** — about 3MB of duckdb-wasm plus 1.88MB of Parquet — and nothing
-works until it lands. The browser cache makes this a once-per-user cost, and the chips UI can
+**First load costs roughly 9.4MB compressed** — 7.3MB of duckdb-wasm, 1.88MB of Parquet and
+0.3MB of worker and app — and nothing works until it lands. The browser cache makes this a once-per-user cost, and the chips UI can
 render while the engine loads behind it, but on a slow mobile connection the first visit is
 genuinely slow. This is the price.
 
@@ -37,6 +37,13 @@ not ~10MB — zstd over dictionary-encoded columns does far better on this data 
 In a real browser: duckdb-wasm boots in 515ms and the three files fetch and register in 887ms, so
 first load is ~1.4s of setup before the first answer. Latency held: 2–19ms per query over 295,732
 rows, and the browser matched Node query-for-query (see NOTES.md).
+
+*Corrected, step 3 (2026-09-20):* the "about 3MB of duckdb-wasm" above was wrong, and the first
+production build is where it showed. `duckdb-eh.wasm` is 33MB raw and 7.3MB gzipped, so a first
+visit transfers ~9.4MB, not ~5MB. Nothing about the decision changes — it is still one static
+bundle, still 2-19ms a query, still no server — but the price paragraph above is the price, and
+it is roughly twice what was written down. Only one of the two wasm bundles is fetched; the
+browser picks `eh` or `mvp` and ignores the other.
 
 **Memory lives in the tab.** Fine on a laptop; still unmeasured on a mid-range phone, which is
 the one cost line step 1 did not close.

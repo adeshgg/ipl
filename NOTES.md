@@ -1,6 +1,6 @@
 # AskCric v2 — decision record
 
-Design settled 2026-09-19. Build order step 1 done 2026-09-20. This file records what was decided
+Design settled 2026-09-19. Build order steps 1, 2 and 3 done 2026-09-20; step 4 is next. This file records what was decided
 and why; `CONTEXT.md` holds the vocabulary, `docs/adr/` holds the two decisions that will look wrong in
 three months, and `docs/diagram/` holds the whole thing as one picture.
 
@@ -112,8 +112,9 @@ what the vocabulary is missing.
 ### The stack
 
 **16. duckdb-wasm in the browser, no server.** ADR 0001. Millisecond queries, static hosting,
-nothing to secure. **Measured:** ~5MB on first load (≈3MB wasm + 1.88MB Parquet), 2–19ms per
-query.
+nothing to secure. **Measured:** ~9.4MB compressed on first load (7.3MB wasm + 1.88MB Parquet +
+0.3MB app), 2–19ms per query. The wasm figure was recorded as ~3MB in step 1 and corrected against
+a real production build in step 3.
 
 **17. Vite + React + TypeScript**, deployed as static files, and **zero serverless functions**.
 `api.typesafe.ai` requires a bearer token, which cannot ship in a static site;
@@ -275,17 +276,74 @@ decision 2's own rule — add a column back when a query actually needs one.
 
 ---
 
+## What step 3 built
+
+The query object compiles to SQL and the chips drive it. No model anywhere: `pnpm dev` and the
+product answers questions.
+
+**`src/sql.ts` is the only place SQL is assembled**, and it holds no cricket. Every expression
+lives on its metric in `query.ts`, which is what makes "an average divides by dismissals" a thing
+written once. The compiler decides three things and nothing else: which slot each field fills,
+what the grain calls each column, and which side the subject was on.
+
+**The check had to execute.** `pnpm sql` compiles all 61 questions and runs them against the real
+Parquet, because a SQL template type-checks perfectly and still returns a number that is quietly
+wrong. Four things it caught, none of which a reading would have:
+
+- **A team total is not the sum of its batters' runs.** `runs` as `sum(runs_batter)` made SRH's
+  record 272; it is 287, and the 15 in between are extras, which belong to the team and to no
+  batter. `runs` now carries an `asTeam` expression, used when one row of the answer is a team.
+- **`innings_player` held 108 super-over rows**, which CONTEXT.md says are excluded from
+  everything. The ETL now drops them before it aggregates; all 14 reconciliation asserts still
+  pass.
+- **`retired hurt` was dividing batting averages.** 19 of them. A retired *out* is a dismissal; a
+  retired hurt is not.
+- **"left- vs right-handers" came back as three rows**, the third keyed `null` — 114 balls of
+  295,557 have no recorded batting hand. Group keys are now `IS NOT NULL`, so grouping and
+  filtering agree about which rows exist.
+
+**Two things only showed up in use.** Both were found by a person clicking, not by any check,
+which is the argument for step 3 shipping before step 4 rather than after it:
+
+- **Nobody searches for "V Kohli".** Cricsheet writes the scorecard abbreviation and that is all
+  the ball rows carry, so typing "virat" matched nothing. `enwiki_title` from the enrichment CSV
+  is the name a person types, and 774 of the 804 who have played have one, so `innings_player`
+  gained a `full_name` column — decision 2's rule, a column added back because something needs it.
+  The chip searches on both halves (`Vaibhav Sooryavanshi (V Suryavanshi)`) and shows only the
+  first, because the two spellings disagree often enough to matter.
+- **A pooled chip looked exactly like a split one.** Two batters in one filter added them
+  together, which is correct and invisible. There is still no `versus` chip — decision 8 deleted
+  that field and step 2 confirmed it — but the chip that pools now says it is pooling and offers
+  the group that splits it, and the row count says what one row means. That is the entire
+  subject-versus-opponent distinction made visible without adding a field to the query object.
+
+Penalty runs left the bowler's account at the same time: 10 runs across two balls in 19 seasons,
+but a penalty is not charged to anyone, and the expression is the place that says so.
+
+**The chips are generated, not written.** `FILTER_UI` in `query.ts` gives each filter its shape —
+a list, a pair, an enum, or options read out of the Parquet at boot — and `app.tsx` has no
+per-field branch anywhere. Adding a filter is one line in `Filters`, one in `FILTER_UI`, one in
+the compiler. That is decision 13 holding up: the chips already cover parts of the query space no
+corpus question has ever asked for.
+
+**The first-load number was wrong.** Step 1 recorded ~3MB of wasm from a dev server; the first
+production build says `duckdb-eh.wasm` is 33MB raw and 7.3MB gzipped, so a first visit is ~9.4MB.
+Corrected in decision 16 and in ADR 0001. The query latency story is untouched.
+
+---
+
 ## Build order
 
-Two unknowns gate everything, and they are both cheap to resolve.
+The two unknowns that gated everything are closed. Steps 1 to 3 are done; **step 4 is where a new
+agent starts**, and `CLAUDE.md` has the short brief for it.
 
 **1. The spike — DONE 2026-09-20.** Both gating unknowns closed; see *What step 1 measured*
 below. Short version: no server, and the latency story holds with room to spare.
 
 **2. Re-label the corpus — DONE 2026-09-20.** See *What step 2 found* below.
 
-**3. Query object → chips → SQL template.** The substrate, in that order, with no model involved.
-At the end of this step the product works: typing nothing, clicking chips, getting answers.
+**3. Query object → chips → SQL template — DONE 2026-09-20.** See *What step 3 built*. The
+product answers questions with no model in it anywhere.
 
 **4. Wire the classifier into the text box.** Same week, not the same quarter. It must remain
 removable — if the classifier is deleted the app still works, which is the property that keeps it
@@ -313,6 +371,12 @@ Stop after 6 and use it before deciding anything else.
 | `src/query.ts` | the query object and the whole vocabulary. Derived from the corpus, step 2 |
 | `src/cases.ts` | the 61-question labelled corpus, re-labelled against `query.ts`. The measuring instrument |
 | `src/corpus.ts` | `pnpm corpus` — proves every field is demanded by a question or justified in writing |
+| `src/sql.ts` | the query object -> one SQL string. The only place SQL is assembled |
+| `src/sqlcheck.ts` | `pnpm sql` — compiles all 61 questions and runs them against the real Parquet |
+| `src/app.tsx` | the chips, the URL, the answer. Step 3 |
+| `src/smoke.ts` | `pnpm smoke` — drives the built app in headless Chrome and checks it against Node |
+| `src/db.ts` | duckdb-wasm and the three Parquet files, booted once |
+| `src/ui.css`, `index.html` | step 3's clothes. Decision 19 is step 6 |
 | `src/etl.ts` | the ETL. Its 14 reconciliation asserts are its whole test suite |
 | `src/lexer.ts` | the deterministic extractor. Works, 59/59, used as-is |
 | `src/bench.ts`, `spike.html` | step 1's latency measurements, in Node and in a page |

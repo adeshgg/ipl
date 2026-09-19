@@ -167,7 +167,10 @@ const one = async (sql: string) => {
 const json = (f: string) => `read_json('${f}', format='newline_delimited', sample_size=-1, ignore_errors=false)`;
 
 await run(`CREATE TABLE enr AS SELECT person_id, batting_hand, bowling_arm, bowling_kind,
-             bowling_spin_type, bowling_style, nationality, nationality <> 'India' AS overseas
+             bowling_spin_type, bowling_style, nationality, nationality <> 'India' AS overseas,
+             -- Cricsheet only ever writes "V Kohli". Nobody searches for that, so the chips need
+             -- the name a person would type; 774 of the 804 who have played have one.
+             enwiki_title AS full_name
            FROM read_csv_auto('${ENRICHMENT}')`);
 
 // Every ball carries both players' attributes already flattened on. No JOIN at query time.
@@ -196,7 +199,8 @@ await run(`CREATE TABLE matches AS SELECT * REPLACE (date::DATE AS date) FROM ${
  * was part of a century, which is the entire reason this grain exists.
  */
 await run(`CREATE TABLE innings_player AS
-  WITH bat AS (
+  WITH d AS (SELECT * FROM deliveries WHERE NOT is_super_over),  -- CONTEXT.md: super overs are
+  bat AS (                                                       -- excluded from every statistic
     SELECT match_id, innings, batter AS person_id, any_value(batter_name) AS name,
            any_value(batting_team) AS team, any_value(bowling_team) AS opponent,
            sum(runs_batter) AS runs,
@@ -204,22 +208,22 @@ await run(`CREATE TABLE innings_player AS
            count(*) FILTER (runs_batter = 4) AS fours,
            count(*) FILTER (runs_batter = 6) AS sixes,
            min(position) AS position
-    FROM deliveries GROUP BY 1, 2, 3),
+    FROM d GROUP BY 1, 2, 3),
   outs AS (
     SELECT match_id, innings, player_out AS person_id, any_value(dismissal_kind) AS dismissal_kind
-    FROM deliveries WHERE player_out IS NOT NULL GROUP BY 1, 2, 3),
+    FROM d WHERE player_out IS NOT NULL GROUP BY 1, 2, 3),
   overs AS (
     SELECT match_id, innings, bowler, over,
-           sum(runs_total - byes - legbyes) AS conceded,  -- byes are not the bowler's fault
+           sum(runs_total - byes - legbyes - penalty) AS conceded,  -- not the bowler's fault
            count(*) FILTER (NOT is_legal) AS illegal
-    FROM deliveries GROUP BY 1, 2, 3, 4),
+    FROM d GROUP BY 1, 2, 3, 4),
   bowl AS (
     SELECT d.match_id, d.innings, d.bowler AS person_id, any_value(d.bowler_name) AS name,
            any_value(d.bowling_team) AS team, any_value(d.batting_team) AS opponent,
            count(*) FILTER (d.is_legal) AS balls_bowled,
-           sum(d.runs_total - d.byes - d.legbyes) AS runs_conceded,
+           sum(d.runs_total - d.byes - d.legbyes - d.penalty) AS runs_conceded,
            count(*) FILTER (d.dismissal_kind IN ${BOWLER_WICKETS}) AS wickets
-    FROM deliveries d GROUP BY 1, 2, 3),
+    FROM d GROUP BY 1, 2, 3),
   maid AS (
     SELECT match_id, innings, bowler AS person_id, count(*) AS maidens
     FROM overs WHERE conceded = 0 AND illegal = 0 GROUP BY 1, 2, 3)
@@ -232,7 +236,7 @@ await run(`CREATE TABLE innings_player AS
     coalesce(bat.opponent, bowl.opponent) AS opponent,
     m.season, m.date, m.venue, m.stage,
     e.batting_hand, e.bowling_arm, e.bowling_kind, e.bowling_spin_type AS bowling_spin,
-    e.bowling_style, e.nationality, e.overseas,
+    e.bowling_style, e.nationality, e.overseas, e.full_name,
     bat.runs, bat.balls, bat.fours, bat.sixes, bat.position,
     outs.dismissal_kind IS NOT NULL AS dismissed, outs.dismissal_kind,
     bowl.balls_bowled, bowl.runs_conceded, bowl.wickets, coalesce(maid.maidens, 0) AS maidens

@@ -54,15 +54,20 @@ export interface Filters {
  * filter holding two ids and `groupBy: "bowler"`.
  */
 export const GROUP_BY = {
-  batter: { column: "batter", why: null },
-  bowler: { column: "bowler", why: null },
-  team: { column: "batting_team", why: null },
+  batter: { column: "batter", label: "batter_name", why: null },
+  bowler: { column: "bowler", label: "bowler_name", why: null },
+  /**
+   * `team` is the side the SUBJECT played for, exactly like the `team` filter — so it reads as
+   * `batting_team` on a batting question and `bowling_team` on a bowling one. `sql.ts` resolves it.
+   */
+  team: { column: "team", label: null, why: null },
   /** One row = one team's innings. Highest team total, most sixes in an innings. */
-  team_innings: { column: "match_id, innings", why: null },
-  batter_hand: { column: "batter_hand", why: null },
-  bowler_kind: { column: "bowler_kind", why: null },
+  team_innings: { column: "match_id, innings", label: "team", why: null },
+  batter_hand: { column: "batter_hand", label: null, why: null },
+  bowler_kind: { column: "bowler_kind", label: null, why: null },
   season: {
     column: "season",
+    label: null,
     why: "No corpus question asks for a per-season breakdown, but decision 11 routes " +
          "season-keyed results to the chart view, which would otherwise be unreachable.",
   },
@@ -73,8 +78,16 @@ export type GroupBy = keyof typeof GROUP_BY;
 export type MetricFamily = "batting" | "bowling" | "team";
 
 interface MetricDef {
+  /** The aggregate expression, over whatever rows survived the WHERE. See `EXPRESSIONS` below. */
+  sql: string;
   grain: Grain;
   family: MetricFamily;
+  /**
+   * What the metric means when one row of the answer is a whole team rather than one player.
+   * Extras belong to the team and to no batter, so a team total is NOT the sum of its batters'
+   * runs — Sunrisers Hyderabad's record 287 in 2024 is 272 off the bat plus 15 extras.
+   */
+  asTeam?: string;
   /** true when a LOWER number is better — economy, averages. Sets the natural sort direction. */
   lowerBetter?: boolean;
   /** Shown to the classifier as the option description, and to the user on the chip. */
@@ -83,59 +96,124 @@ interface MetricDef {
   why?: string;
 }
 
+/**
+ * EXPRESSIONS. Cricket correctness lives here, written once, and nowhere else — `sql.ts` decides
+ * only where each piece lands in the template.
+ *
+ * Every one is an aggregate over the rows that survived the WHERE, which is what makes a metric
+ * mean the same thing as a career total, as a matchup, and as one cell of a leaderboard.
+ *
+ * The counterintuitive definitions are all from CONTEXT.md: an average divides by dismissals and
+ * not by innings, balls faced exclude wides but count no-balls, a bowler is charged wides and
+ * no-balls but not byes, leg-byes or penalties, and a run-out is nobody's wicket. Super overs are
+ * excluded in the WHERE rather than here, because they are rows and not arithmetic.
+ */
+const FACED = "count(*) FILTER (wides = 0)";
+/** Retired hurt is not a dismissal, so it must not divide an average. Retired out is one. */
+const OUT = "count(*) FILTER (player_out = batter AND dismissal_kind <> 'retired hurt')";
+const WKTS = "count(*) FILTER (dismissal_kind IN " +
+             "('bowled', 'caught', 'caught and bowled', 'lbw', 'stumped', 'hit wicket'))";
+const CONCEDED = "sum(runs_total - byes - legbyes - penalty)";
+const LEGAL = "count(*) FILTER (is_legal)";
+const PLAYED = "count(DISTINCT match_id)";
+/** Ratios round in SQL so that no view has to own a number format to be correct. */
+const ratio = (num: string, den: string, scale = 1) =>
+  `round(${scale === 1 ? "" : `${scale.toFixed(1)} * `}${num} / nullif(${den}, 0), 2)`;
+
 const INNINGS_GRAIN =
   "Not demanded by the 61, which are matchup-heavy. Decision 1 says innings_player exists " +
   "precisely for these, and the diagram's worked example 4 is 'most centuries by an overseas " +
   "batter'. Without them the third grain has no metric at all.";
 
-/**
- * Cricket correctness will live in these expressions (step 3), written once and tested once.
- * Here they carry only the grain they declare and how they sort, which is what the corpus can
- * actually assert. A metric and a grain that do not match are unrepresentable by construction.
- */
+/** A metric and a grain that do not match are unrepresentable by construction. */
 export const METRICS = {
   // ── batting, ball grain ──
-  runs: { grain: "deliveries", family: "batting", desc: "runs scored by a batter" },
-  balls_faced: { grain: "deliveries", family: "batting", desc: "balls faced, excluding wides" },
-  fours: { grain: "deliveries", family: "batting", desc: "fours hit", why: "Batting display bundle only; no question sorts by it." },
-  sixes: { grain: "deliveries", family: "batting", desc: "sixes hit" },
-  dismissals: { grain: "deliveries", family: "batting", desc: "times out", why: "Batting display bundle only; no question sorts by it." },
-  average: { grain: "deliveries", family: "batting", desc: "batting average — runs per dismissal, not per innings" },
-  strike_rate: { grain: "deliveries", family: "batting", desc: "runs per 100 balls faced" },
+  runs: { sql: "sum(runs_batter)", asTeam: "sum(runs_total)", grain: "deliveries", family: "batting", desc: "runs scored by a batter" },
+  balls_faced: { sql: FACED, grain: "deliveries", family: "batting", desc: "balls faced, excluding wides" },
+  fours: { sql: "count(*) FILTER (runs_batter = 4)", grain: "deliveries", family: "batting", desc: "fours hit", why: "Batting display bundle only; no question sorts by it." },
+  sixes: { sql: "count(*) FILTER (runs_batter = 6)", grain: "deliveries", family: "batting", desc: "sixes hit" },
+  dismissals: { sql: OUT, grain: "deliveries", family: "batting", desc: "times out", why: "Batting display bundle only; no question sorts by it." },
+  average: { sql: ratio("sum(runs_batter)", OUT), grain: "deliveries", family: "batting", desc: "batting average — runs per dismissal, not per innings" },
+  strike_rate: { sql: ratio("sum(runs_batter)", FACED, 100), grain: "deliveries", family: "batting", desc: "runs per 100 balls faced" },
   // ── bowling, ball grain ──
-  wickets: { grain: "deliveries", family: "bowling", desc: "wickets credited to the bowler, excluding run-outs" },
-  runs_conceded: { grain: "deliveries", family: "bowling", desc: "runs conceded, excluding byes and leg-byes" },
-  balls_bowled: { grain: "deliveries", family: "bowling", desc: "legal balls bowled" },
-  economy: { grain: "deliveries", family: "bowling", lowerBetter: true, desc: "runs conceded per over" },
-  bowling_average: { grain: "deliveries", family: "bowling", lowerBetter: true, desc: "runs conceded per wicket" },
+  wickets: { sql: WKTS, grain: "deliveries", family: "bowling", desc: "wickets credited to the bowler, excluding run-outs" },
+  runs_conceded: { sql: CONCEDED, grain: "deliveries", family: "bowling", desc: "runs conceded, excluding byes and leg-byes" },
+  balls_bowled: { sql: LEGAL, grain: "deliveries", family: "bowling", desc: "legal balls bowled" },
+  economy: { sql: ratio(CONCEDED, LEGAL, 6), grain: "deliveries", family: "bowling", lowerBetter: true, desc: "runs conceded per over" },
+  bowling_average: { sql: ratio(CONCEDED, WKTS), grain: "deliveries", family: "bowling", lowerBetter: true, desc: "runs conceded per wicket" },
   // ── team, ball grain ──
-  matches: { grain: "deliveries", family: "team", desc: "matches played" },
-  win_pct: { grain: "deliveries", family: "team", desc: "percentage of matches won" },
+  matches: { sql: PLAYED, grain: "deliveries", family: "team", desc: "matches played" },
+  win_pct: { sql: ratio(`${PLAYED} FILTER (winner = batting_team)`, PLAYED, 100), grain: "deliveries", family: "team", desc: "percentage of matches won" },
   // ── innings grain — the reason the third file exists ──
-  hundreds: { grain: "innings_player", family: "batting", desc: "innings of 100 or more", why: INNINGS_GRAIN },
-  fifties: { grain: "innings_player", family: "batting", desc: "innings of 50 or more", why: INNINGS_GRAIN },
-  highest_score: { grain: "innings_player", family: "batting", desc: "highest score in a single innings", why: INNINGS_GRAIN },
-  innings: { grain: "innings_player", family: "batting", desc: "innings played",
+  hundreds: { sql: "count(*) FILTER (runs >= 100)", grain: "innings_player", family: "batting", desc: "innings of 100 or more", why: INNINGS_GRAIN },
+  fifties: { sql: "count(*) FILTER (runs >= 50)", grain: "innings_player", family: "batting", desc: "innings of 50 or more", why: INNINGS_GRAIN },
+  highest_score: { sql: "max(runs)", grain: "innings_player", family: "batting", desc: "highest score in a single innings", why: INNINGS_GRAIN },
+  innings: { sql: "count(*) FILTER (runs IS NOT NULL)", grain: "innings_player", family: "batting", desc: "innings played",
              why: "No question ranks by it, but the lexer emits 'innings' as a qualifier noun " +
                   "(\"minimum 20 innings\"), and lexer.ts is used as-is at 59/59." },
 } as const satisfies Record<string, MetricDef>;
 
 export type MetricId = keyof typeof METRICS;
 
-/**
- * The filter fields, as data, so `pnpm corpus` can prove every one is demanded by a question.
- * The `satisfies` plus the exhaustiveness check below keep this list and `Filters` in step.
- */
-export const FILTER_FIELDS = [
-  "batter", "bowler", "batter_hand", "batter_nat", "batter_overseas", "position",
-  "bowler_arm", "bowler_kind", "bowler_spin", "bowler_overseas",
-  "season", "phase", "over", "team", "innings", "result",
-] as const satisfies readonly (keyof Filters)[];
-export type FilterField = (typeof FILTER_FIELDS)[number];
+export interface FilterUi {
+  /** The value is a list, so the chip holds tokens and can hold more than one of them. */
+  many?: true;
+  /** The value is an inclusive [from, to] pair. Only `over`. */
+  pair?: true;
+  /** The options are read out of the data at boot rather than listed here. */
+  data?: true;
+  /** ...and come back as strings, so the chip has to write numbers. Only `season`. */
+  num?: true;
+  options?: readonly (string | number | boolean)[];
+  /**
+   * The group that turns "two of these, added together" into "one row each". It is what the UI
+   * offers instead of a `versus` mode, because decision 8 already deleted that field: "Kohli vs
+   * Rohit" is two ids in one filter plus this group, and "Kohli vs Bumrah" is two filters and no
+   * group at all. The chip that pools says so, and offers the split.
+   */
+  splitBy?: GroupBy;
+}
 
-/** Compile error if a field is added to `Filters` without being added above. */
-const _everyFilterListed: Exclude<keyof Filters, FilterField> extends never ? true : never = true;
-void _everyFilterListed;
+const OVERS = Array.from({ length: 20 }, (_, i) => i + 1);
+
+/**
+ * The filter fields as data, which does two jobs. `pnpm corpus` proves every one is demanded by a
+ * real question; and the chips are built from it, which is what decision 13 means by "the menu is
+ * built from the schema". Adding a filter is one line in `Filters`, one line here and one line in
+ * `sql.ts` — there is no per-field UI anywhere.
+ *
+ * The `satisfies` fails in both directions: a field missing from here, and a field here that
+ * `Filters` does not have.
+ */
+export const FILTER_UI = {
+  batter: { many: true, data: true, splitBy: "batter" },
+  bowler: { many: true, data: true, splitBy: "bowler" },
+  batter_hand: { options: ["left", "right"] },
+  batter_nat: { data: true },
+  batter_overseas: { options: [true, false] },
+  position: { many: true, options: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
+  bowler_arm: { options: ["left", "right"] },
+  bowler_kind: { options: ["pace", "spin"] },
+  bowler_spin: { options: ["finger", "wrist"] },
+  bowler_overseas: { options: [true, false] },
+  season: { many: true, data: true, num: true, splitBy: "season" },
+  phase: { options: ["powerplay", "middle", "death"] },
+  over: { pair: true, options: OVERS },
+  team: { many: true, data: true, splitBy: "team" },
+  innings: { options: [1, 2] },
+  result: { options: ["win", "loss"] },
+} as const satisfies Record<keyof Filters, FilterUi>;
+
+export type FilterField = keyof typeof FILTER_UI;
+export const FILTER_FIELDS = Object.keys(FILTER_UI) as FilterField[];
+
+/**
+ * The expression to use, given what one row of the answer means. Only `runs` differs, so the
+ * ponytail is deliberate: a team's average and strike rate still read off the bat. Give the other
+ * metrics an `asTeam` the day a team-row question turns on one.
+ */
+export const exprOf = (m: MetricId, teamRow: boolean): string =>
+  (teamRow && (METRICS[m] as MetricDef).asTeam) || METRICS[m].sql;
 
 /** `dir: null` means the metric's natural direction — which is why "best economy" needs no dir. */
 export const naturalDir = (m: MetricId): "asc" | "desc" =>

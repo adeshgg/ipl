@@ -91,7 +91,8 @@ These are the ones where the intuitive reading is wrong. Each exists in exactly 
 A delivery that counts toward the over. Wides and no-balls are not legal balls.
 
 ### Batting average
-Runs divided by **dismissals**, not by innings. A not-out innings does not increase the divisor.
+Runs divided by **dismissals**, not by innings. A not-out innings does not increase the divisor,
+and neither does a **retired hurt** — the batter was not out. A *retired out* is a dismissal.
 
 ### Strike rate
 Runs per 100 balls faced, where balls faced **excludes wides**.
@@ -102,3 +103,9 @@ leg-byes — those runs happen on their delivery but are not their fault.
 
 ### Super over
 A tie-breaker played after a tied match. Excluded from all statistics unless explicitly asked for.
+Ball rows carry `is_super_over` and every query drops them; `innings_player` has none in it at all,
+because the ETL excludes them before it aggregates.
+
+### Team total
+A team's runs, **including extras**. Not the sum of its batters' runs — a wide belongs to the team
+and to no batter. Sunrisers Hyderabad's record 287 in 2024 is 272 off the bat plus 15 extras.
