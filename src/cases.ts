@@ -127,7 +127,7 @@ export const CASES: Case[] = [
   { id: "left-arm-spin-most-wkts", q: "Most wickets by a left-arm spinner", category: "leaderboard-attr-filter",
     expect: top({ filters: { bowler_arm: "left", bowler_kind: "spin" }, groupBy: "bowler", metric: "wickets" }) },
   { id: "wrist-best-econ", q: "Best economy by a wrist spinner with at least 1000 balls", category: "leaderboard-attr-filter",
-    expect: top({ filters: { bowler_spin: "wrist" }, groupBy: "bowler", metric: "economy",
+    expect: top({ filters: { bowler_kind: "spin", bowler_spin: "wrist" }, groupBy: "bowler", metric: "economy",
                   having: { metric: "balls_bowled", min: 1000 } }) },
   { id: "overseas-most-runs", q: "Most runs by an overseas player", category: "leaderboard-attr-filter",
     expect: top({ filters: { batter_overseas: true }, groupBy: "batter", metric: "runs" }) },

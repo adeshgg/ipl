@@ -1,8 +1,9 @@
 # AskCric v2 — decision record
 
-Design settled 2026-09-19. Build order steps 1, 2 and 3 done 2026-09-20; step 4 is next. This file records what was decided
-and why; `CONTEXT.md` holds the vocabulary, `docs/adr/` holds the two decisions that will look wrong in
-three months, and `docs/diagram/` holds the whole thing as one picture.
+Design settled 2026-09-19. Build order steps 1–3 done 2026-09-20, step 4 2026-09-23; step 5 is
+next. This file records what was decided and why; `CONTEXT.md` holds the vocabulary, `docs/adr/`
+holds the two decisions that will look wrong in three months, and `docs/diagram/` holds the whole
+thing as one picture.
 
 **This is a new project.** There is an earlier version of this idea in another repo. It is not a
 reference, not a source of code, and not a standard to match — the only thing carried over is the
@@ -121,7 +122,10 @@ a real production build in step 3.
 `classifier.dev/v1/classify` sends no auth header. **Measured 2026-09-20: it allows any browser
 origin** — preflight and the real POST both return `access-control-allow-origin: *`, and rate
 limits (3,000/min, 20,000/day) are counted per client IP, so every visitor gets their own budget.
-The browser calls it directly. There is no server at all.
+The browser calls it directly. There is no server at all. **Caveat measured in step 4:** the
+free tier refuses "anonymous proxy traffic" (403, `proxy_requires_payment`), and it applied that
+to a Reliance Jio mobile address — carrier-grade NAT, i.e. many real users behind one IP — after a
+burst of parallel requests. See *What step 4 found*.
 
 **18. This repo, not a new one.** The corpus and the eval harness are the two assets that are
 expensive to rebuild. `src/lexer.ts` is a working drop-in. `contract.ts`, `questions.ts`,
@@ -332,9 +336,55 @@ Corrected in decision 16 and in ADR 0001. The query latency story is untouched.
 
 ---
 
+## What step 4 found
+
+The text box fills the query object through `src/classify.ts`: the lexer first, then one
+classifier.dev request holding ~13 enum questions, then plain code that writes the object. The
+model answers which side each named person is on, which attributes are mentioned, what one row of
+the answer means, what it is ranked by, and whether "worst" reverses it. Everything else is
+deterministic. `pnpm eval` runs all 61 through that path.
+
+**54 of 60 exact, and every miss is a field left unset, not a wrong one.** Of model answers that
+clear the 0.90 bar, 99.7% are right (707 of them, ~95% of all answers). Three runs of the
+0.90–0.95 band scored 49/50; below 0.90 it drops under 60%. The spike's calibration survived the
+new shape. ~0.6s per question.
+
+**Raising the bar to 0.95 was tried and reverted.** It cost seven exact parses to prevent one
+error, and a dropped field is not safe: "Rohit vs spin" without the spin filter is Rohit's career
+line, which is the bug that started this project. Confidence moves about ±0.05 between identical
+runs, so the error at exactly 0.90 was fixed in its description instead ("plain spin names no kind
+of spin").
+
+**Masking cannot tell "Kohli vs Rohit" from "Kohli vs Bumrah".** Once both are `<PLAYER_n>` they
+are the same sentence. The question stays masked, so no other answer leans on who a player is, but
+each role question is told the name. That fixed all three wrong roles. Two people in one role with
+no group now always splits; every comparison in the corpus agrees.
+
+**What is left is decision 13's job.** The six remaining misses are right answers below the bar:
+`batter_hand` groups at 0.5–0.85, "left-handers in the powerplay" at 0.84, "lowest total defended"
+reading `runs` at 0.7. A chip that opens pre-expanded with the model's first guess would turn every
+one of them into a single click. That is not built — today a below-bar answer is dropped — and it
+belongs with step 6's chips. One label is arguable rather than missed: "Compare Raina and Rayudu"
+names no statistic, and the model says so at 1.00.
+
+**Two labels were made consistent.** `wrist-best-econ` gained `bowler_kind: spin`, as every other
+case with `bowler_spin` already had; the SQL answer is the same. `runs` and `highest_score` got
+sharper descriptions, since the model read "highest team total" as the batter's innings record.
+
+**The free tier has a proxy guard.** A burst of four parallel requests from a Jio mobile address
+was refused wholesale for several minutes: 403, "Anonymous proxy traffic requires a funded API
+key", well under the published rate limit. `pnpm eval` is sequential now and has not tripped it
+since. In the app a refused call is not fatal — the lexer's half still fills the object and a line
+says the model was unreachable — but CGNAT is how a large share of Indian mobile users reach the
+internet. **Unmeasured, and the one thing that could reopen decision 17:** whether ordinary
+one-question-at-a-time traffic from shared carrier IPs trips it. If it does, the reversal is a
+funded key behind exactly one serverless function, and nothing else in the design moves.
+
+---
+
 ## Build order
 
-The two unknowns that gated everything are closed. Steps 1 to 3 are done; **step 4 is where a new
+The two unknowns that gated everything are closed. Steps 1 to 4 are done; **step 5 is where a new
 agent starts**, and `CLAUDE.md` has the short brief for it.
 
 **1. The spike — DONE 2026-09-20.** Both gating unknowns closed; see *What step 1 measured*
@@ -345,14 +395,16 @@ below. Short version: no server, and the latency story holds with room to spare.
 **3. Query object → chips → SQL template — DONE 2026-09-20.** See *What step 3 built*. The
 product answers questions with no model in it anywhere.
 
-**4. Wire the classifier into the text box.** Same week, not the same quarter. It must remain
+**4. Wire the classifier into the text box — DONE 2026-09-23.** See *What step 4 found*. It must remain
 removable — if the classifier is deleted the app still works, which is the property that keeps it
 off the critical path.
 
-**5. The three views.** Stat line, ranked table, chart, chosen by result shape.
+**5. The three views.** Stat line, ranked table, chart, chosen by result shape. The brief is in
+`CLAUDE.md`.
 
 **6. Make it feel good.** Decision 19. Motion on the chips, the designed first-load state, the
-keyboard paths, the empty state. This is a named step, not a polish pass that gets cut — the
+keyboard paths, the empty state, and decision 13's low-confidence chip. Today a below-bar answer
+is dropped; step 6 opens it as a chip showing the model's first guess. This is a named step, not a polish pass that gets cut — the
 interface being genuinely nice is part of why this project exists.
 
 Stop after 6 and use it before deciding anything else.
@@ -379,11 +431,12 @@ Stop after 6 and use it before deciding anything else.
 | `src/ui.css`, `index.html` | step 3's clothes. Decision 19 is step 6 |
 | `src/etl.ts` | the ETL. Its 14 reconciliation asserts are its whole test suite |
 | `src/lexer.ts` | the deterministic extractor. Works, 59/59, used as-is |
+| `src/classify.ts` | free text -> the query object: lexer, one classifier.dev call, plain code. Step 4 |
+| `src/eval.ts` | `pnpm eval` — the 61 through `classify()`, scored on the object, with calibration |
 | `src/bench.ts`, `spike.html` | step 1's latency measurements, in Node and in a page |
 
 `src/contract.ts`, `src/questions.ts`, `src/tracks.ts`, `src/eval.ts`, `src/score.ts` and
-`results/` were deleted in step 2 — all six encoded the dead 27-field shape. The eval harness gets
-rebuilt against the new object in step 4, where the classifier wiring lives. Git has them at
-`3c7cacc` if the scoring and calibration logic is worth copying back.
+`results/` were deleted in step 2 — all six encoded the dead 27-field shape. The eval harness was
+rebuilt against the new object in step 4 as the new `src/eval.ts`.
 
 If the diagram and `NOTES.md` disagree, `NOTES.md` wins.

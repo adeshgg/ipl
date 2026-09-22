@@ -128,7 +128,7 @@ const INNINGS_GRAIN =
 /** A metric and a grain that do not match are unrepresentable by construction. */
 export const METRICS = {
   // ── batting, ball grain ──
-  runs: { sql: "sum(runs_batter)", asTeam: "sum(runs_total)", grain: "deliveries", family: "batting", desc: "runs scored by a batter" },
+  runs: { sql: "sum(runs_batter)", asTeam: "sum(runs_total)", grain: "deliveries", family: "batting", desc: "runs scored — by a batter, or a team's total" },
   balls_faced: { sql: FACED, grain: "deliveries", family: "batting", desc: "balls faced, excluding wides" },
   fours: { sql: "count(*) FILTER (runs_batter = 4)", grain: "deliveries", family: "batting", desc: "fours hit", why: "Batting display bundle only; no question sorts by it." },
   sixes: { sql: "count(*) FILTER (runs_batter = 6)", grain: "deliveries", family: "batting", desc: "sixes hit" },
@@ -147,7 +147,7 @@ export const METRICS = {
   // ── innings grain — the reason the third file exists ──
   hundreds: { sql: "count(*) FILTER (runs >= 100)", grain: "innings_player", family: "batting", desc: "innings of 100 or more", why: INNINGS_GRAIN },
   fifties: { sql: "count(*) FILTER (runs >= 50)", grain: "innings_player", family: "batting", desc: "innings of 50 or more", why: INNINGS_GRAIN },
-  highest_score: { sql: "max(runs)", grain: "innings_player", family: "batting", desc: "highest score in a single innings", why: INNINGS_GRAIN },
+  highest_score: { sql: "max(runs)", grain: "innings_player", family: "batting", desc: "a batter's highest individual score in one innings", why: INNINGS_GRAIN },
   innings: { sql: "count(*) FILTER (runs IS NOT NULL)", grain: "innings_player", family: "batting", desc: "innings played",
              why: "No question ranks by it, but the lexer emits 'innings' as a qualifier noun " +
                   "(\"minimum 20 innings\"), and lexer.ts is used as-is at 59/59." },

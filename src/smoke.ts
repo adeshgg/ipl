@@ -53,6 +53,14 @@ check("Kohli vs left-arm pace matches Node", kohli.runs === "1437", `runs=${kohl
 check("the answer says what one row means",
   (await page.$eval(".count", (e) => e.textContent!)).includes("everything that matched"));
 
+// ── the same question, typed — through the real classifier, from a real browser origin ────────
+await page.goto(base);
+await page.waitForSelector(".ask input", { timeout: 60_000 });
+await page.type(".ask input", "Virat Kohli vs left-arm pacers");
+await page.keyboard.press("Enter");
+const typed = await firstRow();
+check("typing it gives the same answer", typed.runs === "1437",
+  `runs=${typed.runs}${await page.$(".hint[role=status]") ? " — the model was unreachable" : ""}`);
 
 // ── the search a person actually types ───────────────────────────────────────────────────────
 // Somebody else's chip, because a batter already chosen is correctly not offered again.

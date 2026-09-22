@@ -32,6 +32,18 @@ main { max-width: 64rem; margin: 0 auto; padding: 3rem 1rem 4rem; }
 header h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.01em; color: var(--accent); }
 header p { margin: 0.25rem 0 2rem; color: var(--dim); }
 
+/* ── the text box ──────────────────────────────────────────────────────────────────────────── */
+.ask { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; }
+.ask input {
+  flex: 1;
+  padding: 0.625rem 0.875rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.ask button { padding: 0 1rem; color: var(--bg); background: var(--accent); font-weight: 500; }
+.ask button:disabled { opacity: 0.6; cursor: default; }
+
 /* ── the builder ───────────────────────────────────────────────────────────────────────────── */
 .builder {
   display: flex;

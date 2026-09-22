@@ -27,7 +27,7 @@ question
   │
   ├─▶ classifier     one call, one enum decision per field, each with a probability
   │     the only model in the system, and the app works without it
-  │     NOT BUILT YET — step 4. Everything below already works without it.
+  │     MEASURED 54/60 exact, 99.7% of applied answers right   (pnpm eval)
   │
   ├─▶ QUERY OBJECT   the entire application state, in the URL
   │     { filters, groupBy, metric, dir, having, limit }
@@ -100,10 +100,11 @@ databases that change.
 | `src/db.ts` | duckdb-wasm and the three Parquet files, booted once |
 | `src/smoke.ts` | drives the built app in headless Chrome and checks it against the Node answer |
 | `src/lexer.ts` | names → ids, and the numeric extractors. Measured 59/59, used as-is |
+| `src/classify.ts` | free text → the query object, via the lexer and one classifier.dev call. The only model, and deletable |
+| `src/eval.ts` | runs all 61 questions through the text box's path and scores the object, plus a calibration table |
 | `src/bench.ts`, `spike.html` | step 1's latency measurements, in Node and in a real page |
 
-Still to build: the classifier (step 4), the three views (step 5), and the interface proper
-(step 6).
+Still to build: the three views (step 5), and the interface proper (step 6).
 
 ## Running it
 
@@ -112,7 +113,8 @@ pnpm install
 pnpm etl          # → public/data/*.parquet, and 14 reconciliation asserts
 pnpm corpus       # the 61 cases: valid, and every field justified
 pnpm sql          # the same 61, compiled to SQL and run against the Parquet
-pnpm smoke        # the built app in headless Chrome: same question, same number
+pnpm eval         # the 61 through the classifier, for real: accuracy and calibration (needs network)
+pnpm smoke        # the built app in headless Chrome: same question, same number, typed or clicked
 pnpm bench        # the same wasm the browser runs, timed, in Node
 pnpm dev          # the app, at /. /spike.html is still step 1's measurement page
 pnpm build        # dist/ — the entire deployment, static files only

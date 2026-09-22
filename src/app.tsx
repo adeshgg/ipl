@@ -11,6 +11,10 @@
  * Decision 15: nothing fillable means nothing runs. An empty query renders the builder and an
  * empty state, never a confident table answering a question nobody asked.
  *
+ * Step 4 put the text box on top. It is the one place a model is used, and it only ever calls
+ * `set()` — the same door a chip goes through. Delete the `classify` import and the <form>, and
+ * everything else here still works.
+ *
  * The result is one plain table on purpose. The three views — stat line, ranked table, chart,
  * chosen by the shape of the result and not by a model — are build order step 5.
  */
@@ -21,6 +25,7 @@ import {
 } from "./query";
 import { compile, roleOf } from "./sql";
 import { boot, type Db, type Row } from "./db";
+import { PEOPLE_SQL, classify, type People } from "./classify";
 
 type Scalar = string | number | boolean;
 /** `search` is what the user types; `label` is what the chip shows once they have picked. */
@@ -200,6 +205,9 @@ export function App() {
   const [status, setStatus] = useState("starting");
   const [data, setData] = useState<Options>({});
   const [result, setResult] = useState<{ sql?: string; rows?: Row[]; error?: string } | null>(null);
+  const [people, setPeople] = useState<People>({});
+  /** null until the first question is typed; then what the text box has to say about it. */
+  const [asked, setAsked] = useState<{ reading: boolean; error?: string } | null>(null);
 
   useEffect(() => {
     const onPop = () => setQ(readUrl());
@@ -209,7 +217,11 @@ export function App() {
 
   useEffect(() => {
     (booting ??= boot(setStatus))
-      .then(async (ready) => { setData(optionsFrom(await ready.query(OPTION_SQL))); setDb(ready); })
+      .then(async (ready) => {
+        setData(optionsFrom(await ready.query(OPTION_SQL)));
+        setPeople(Object.fromEntries((await ready.query(PEOPLE_SQL)).map((r) => [r.name, r.id])));
+        setDb(ready);
+      })
       .catch((e: Error) => setStatus(`the database did not start — ${e.message}`));
   }, []);
 
@@ -233,7 +245,16 @@ export function App() {
     return () => { live = false; };
   }, [db, q]);
 
-  const set = (next: Query) => { writeUrl(next); setQ(next); };
+  // Any chip edit is a new question, so whatever the text box said about the last one is stale.
+  const set = (next: Query) => { writeUrl(next); setQ(next); setAsked(null); };
+  /** Decision 14: typing replaces everything. There is no merge, so there is nothing to get wrong. */
+  const ask = async (text: string) => {
+    if (!text.trim()) return;
+    setAsked({ reading: true });
+    const { query, error } = await classify(text, people);
+    set(query);
+    setAsked({ reading: false, error });
+  };
   const patch = (p: Partial<Query>) => set({ ...q, ...p });
   const setFilter = (f: FilterField, v: unknown) => patch({ filters: { ...q.filters, [f]: v } });
   const dropFilter = (f: FilterField) => {
@@ -281,8 +302,25 @@ export function App() {
     <main>
       <header>
         <h1>AskCric</h1>
-        <p>19 seasons of the IPL. Build a question out of chips — the text box arrives in step 4.</p>
+        <p>19 seasons of the IPL. Ask in plain English, then correct any chip.</p>
       </header>
+
+      {db && (
+        <form className="ask" onSubmit={(e) => {
+          e.preventDefault();
+          void ask(new FormData(e.currentTarget).get("q") as string);
+        }}>
+          <input name="q" type="search" autoFocus autoComplete="off" aria-label="ask a question"
+                 placeholder="Kohli against left-arm pace at the death" />
+          <button type="submit" disabled={asked?.reading}>{asked?.reading ? "reading…" : "ask"}</button>
+        </form>
+      )}
+      {asked?.error && (
+        <p className="hint" role="status">
+          The model could not be reached, so only the parts that need none — names, seasons, overs
+          — were filled in. The chips can do the rest.
+        </p>
+      )}
 
       {/* The chips offer 736 batters and 19 seasons, and those lists are read out of the
           Parquet — so the builder waits for the same boot the answers do. */}
@@ -351,7 +389,14 @@ export function App() {
 
       {!db && <p className="status" role="status">{status}…</p>}
 
-      {db && isEmpty(q) && (
+      {db && isEmpty(q) && asked && !asked.reading && (
+        <p className="empty">
+          Nothing in that question fits the vocabulary yet, so nothing ran. Build it out of chips
+          instead — and this is exactly the question worth telling us about.
+        </p>
+      )}
+
+      {db && isEmpty(q) && !asked && (
         <p className="empty">
           Nothing to ask yet. Add a chip — <em>batter</em>, then <em>bowler kind</em> — and the
           answer appears as you go.

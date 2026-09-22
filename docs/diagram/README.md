@@ -50,9 +50,10 @@ The vertical spine, each step arrowed to the next:
 - **Input** — a typed question, a clicked chip, or a pasted URL. All three produce a query object.
 - **Lexer** — deterministic, offline, free, and runs first. Gazetteer for names, regex for
   numbers. Measured 59/59. Whatever it resolves is never asked of the model.
-- **Classifier** — the only model in the system, and not built yet (step 4). One enum decision
-  per field in one call, each with a probability. The 95.1% field accuracy was measured against
-  the old 27-field shape and needs re-measuring: the two worst-scoring fields no longer exist.
+- **Classifier** — the only model in the system, built in step 4 (`src/classify.ts`). One enum
+  decision per field in one call, each with a probability. Re-measured on the new shape: 54/60
+  exact, 99.7% of answers above 0.90 correct. The canvas still shows the old spike figures;
+  NOTES.md wins.
 - **The query object** — the entire application state, in the URL. Shown as literal JSON.
 - **Compile** — one SQL template. The metric declares its own grain. Cricket correctness lives in
   the metric expressions.
@@ -90,5 +91,6 @@ corpus as the measuring instrument, the stack, and the three things still open.
 
 ### 5 · Build order
 
-Six steps, with 1 and 2 marked done and step 3 flagged `<- YOU ARE HERE`. The spike came first
+Six steps. The canvas marks 1 and 2 done and flags step 3 `<- YOU ARE HERE`; in fact 1–4 are
+done and step 5 is next (NOTES.md). The spike came first
 because two unknowns gated everything; both are now resolved (no server, 2–19ms queries).
