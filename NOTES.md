@@ -2,8 +2,8 @@
 
 Design settled 2026-09-19. Build order steps 1–3 done 2026-09-20, steps 4–6 2026-09-23. All six
 are done; the next thing is to use it. This file records what was decided and why; `CONTEXT.md` holds the vocabulary, `docs/adr/`
-holds the two decisions that will look wrong in three months, and `docs/diagram/` holds the whole
-thing as one picture.
+holds the two decisions that will look wrong in three months, and `docs/walkthrough/` explains
+how it works as ten Excalidraw canvases.
 
 **This is a new project.** There is an earlier version of this idea in another repo. It is not a
 reference, not a source of code, and not a standard to match — the only thing carried over is the
@@ -622,7 +622,7 @@ Stop after 6 and use it before deciding anything else.
 | `CONTEXT.md` | the glossary. Grain, filter vs group, and the cricket definitions that are counterintuitive |
 | `docs/adr/0001-*` | the database runs in the browser — the trade, and what would reverse it |
 | `docs/adr/0002-*` | fixed vocabulary, not text-to-SQL — the trade, and what would reverse it |
-| `docs/diagram/` | the whole design as one Excalidraw canvas, plus a written walkthrough |
+| `docs/walkthrough/` | how it works, as ten Excalidraw canvases: an overview, then one per stage |
 | `src/query.ts` | the query object and the whole vocabulary. Derived from the corpus, step 2 |
 | `src/cases.ts` | the 61-question labelled corpus, re-labelled against `query.ts`. The measuring instrument |
 | `src/corpus.ts` | `pnpm corpus` — every field demanded or justified, and the lexer reads every question as labelled |
@@ -643,4 +643,4 @@ Stop after 6 and use it before deciding anything else.
 `results/` were deleted in step 2 — all six encoded the dead 27-field shape. The eval harness was
 rebuilt against the new object in step 4 as the new `src/eval.ts`.
 
-If the diagram and `NOTES.md` disagree, `NOTES.md` wins.
+If the walkthrough and `NOTES.md` disagree, `NOTES.md` wins.

@@ -43,7 +43,7 @@ pass when you are done.
    that would actually justify reversing them. Read them before proposing a server or an LLM that
    writes SQL; both cases are already argued, and re-opening them needs new evidence, not a new
    opinion.
-4. **`docs/diagram/`** — the same design as one canvas, if a picture helps.
+4. **`docs/walkthrough/`** — how it works, as ten Excalidraw canvases, if a picture helps.
 
 ## This is a new project
 

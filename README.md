@@ -9,12 +9,8 @@ object is derived from the re-labelled 61-question corpus. Step 3 is next — qu
 → SQL template — and at the end of it the product works with no model involved.
 
 `NOTES.md` is the source of truth for what was decided and why, `CONTEXT.md` is the vocabulary,
-`docs/adr/` holds the two decisions worth arguing about, and `docs/diagram/` is the whole design
-as one picture.
-
-```bash
-cat docs/diagram/askcric-v2-flow.clipboard.json | pbcopy   # then paste into excalidraw.com
-```
+`docs/adr/` holds the two decisions worth arguing about, and `docs/walkthrough/` explains how it works
+as ten Excalidraw canvases (File → Open, or drag one onto excalidraw.com), `00-overview.json` first.
 
 ## The shape
 
