@@ -13,7 +13,8 @@ has the detail. **Next: stop and use it** — NOTES.md's build order says so.
 **The three views are three `if`s** in `Answer` in `src/app.tsx` (decision 11): one row is a stat
 line, rows keyed by `season` are a chart, anything else is the ranked table. They branch on the
 rows and the query that produced them, never on the classifier; don't add a view field to the
-query object. The chart is inline SVG with no library.
+query object. The chart is HTML in a CSS grid with no library and nothing measured in JS: an SVG
+drawn at a measured width once put bars over the wrong seasons.
 
 **The text box stays out of the way.** `src/classify.ts` is imported once by `app.tsx` and only
 ever calls `set()`, the same door a chip uses. Keep it deletable. Its check is `pnpm eval`, which

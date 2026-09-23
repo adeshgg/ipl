@@ -23,6 +23,15 @@ const TABLES = ["deliveries", "innings_player", "matches"] as const;
 
 export async function boot(say: (step: string) => void): Promise<Db> {
   say("starting the database");
+  // The download does not need the database, so it runs while the wasm instantiates rather than
+  // after it — the two waits step 1 measured overlap instead of adding up.
+  const files = TABLES.map(async (t) => {
+    const res = await fetch(`data/${t}.parquet`);
+    if (!res.ok) throw new Error(`could not fetch ${t}.parquet (${res.status})`);
+    return new Uint8Array(await res.arrayBuffer());
+  });
+  // Rejections are awaited below; this only stops one landing before then from being "unhandled".
+  files.forEach((f) => f.catch(() => {}));
   const bundle = await duckdb.selectBundle({
     mvp: { mainModule: wasmMvp, mainWorker: workerMvp },
     eh: { mainModule: wasmEh, mainWorker: workerEh },
@@ -32,11 +41,7 @@ export async function boot(say: (step: string) => void): Promise<Db> {
 
   say("reading 19 seasons");
   const conn = await db.connect();
-  await Promise.all(TABLES.map(async (t) => {
-    const res = await fetch(`data/${t}.parquet`);
-    if (!res.ok) throw new Error(`could not fetch ${t}.parquet (${res.status})`);
-    await db.registerFileBuffer(`${t}.parquet`, new Uint8Array(await res.arrayBuffer()));
-  }));
+  await Promise.all(TABLES.map(async (t, i) => db.registerFileBuffer(`${t}.parquet`, await files[i]!)));
   for (const t of TABLES) await conn.query(`CREATE VIEW ${t} AS SELECT * FROM read_parquet('${t}.parquet')`);
   // The views are lazy, so the Parquet is not actually decoded until something touches it.
   // Doing it here means the first question the user asks is a warm one.

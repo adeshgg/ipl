@@ -19,7 +19,7 @@
  * a stat line, rows keyed by season are a chart, anything else is the ranked table. See `Answer`.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   FILTER_FIELDS, FILTER_UI, GROUP_BY, METRICS, grainOf, naturalDir,
   type FilterField, type FilterUi, type GroupBy, type MetricId, type Query,
@@ -35,6 +35,8 @@ type Options = Partial<Record<FilterField, Option[]>>;
 
 const METRIC_IDS = Object.keys(METRICS) as MetricId[];
 const show = (v: Scalar) => (typeof v === "boolean" ? (v ? "yes" : "no") : String(v));
+/** `batter_hand` is a field; "batter hand" is what a person reads. */
+const words = (s: string) => s.replace(/_/g, " ");
 
 // ── the query object, in the URL ──────────────────────────────────────────────────────────────
 const EMPTY: Query = { filters: {}, groupBy: null, metric: null };
@@ -60,7 +62,7 @@ const readUrl = (): { q: Query; bad?: string } => {
     if (unknown.length) return { q: EMPTY, bad: `${unknown.map((u) => `"${u}"`).join(", ")} is not in the vocabulary` };
     const wrong = (Object.entries(q.filters) as [FilterField, unknown][])
       .find(([f, v]) => Boolean((FILTER_UI[f] as FilterUi).many || (FILTER_UI[f] as FilterUi).pair) !== Array.isArray(v));
-    if (wrong) return { q: EMPTY, bad: `the ${wrong[0].replace(/_/g, " ")} chip holds the wrong kind of value` };
+    if (wrong) return { q: EMPTY, bad: `the ${words(wrong[0])} chip holds the wrong kind of value` };
     if (q.having && typeof q.having.min !== "number") return { q: EMPTY, bad: "the at-least chip has no number" };
     return { q };
   } catch {
@@ -126,24 +128,28 @@ const qualifierFor = (q: Query): MetricId =>
 
 // ── the pieces a chip is made of ──────────────────────────────────────────────────────────────
 /**
- * Chips move as objects: one arriving pops in, one leaving shrinks out, and its neighbours slide
- * into the gap rather than jumping. `layout="position"` so a chip growing a token never squashes.
+ * Chips move as objects: one arriving fades up from almost its size, one leaving goes quicker than
+ * it came, and its neighbours slide into the gap rather than jumping. Short and unbouncy, because
+ * a chip is edited dozens of times a session. `layout="position"` so a chip growing a token never
+ * squashes. Press feedback is a CSS `:active`, not a JS gesture.
  */
 const CHIP = {
   layout: "position",
-  initial: { opacity: 0, scale: 0.85 },
+  initial: { opacity: 0, scale: 0.96 },
   animate: { opacity: 1, scale: 1 },
-  exit: { opacity: 0, scale: 0.85, transition: { duration: 0.12 } },
-  transition: { type: "spring", duration: 0.3, bounce: 0.15 },
+  exit: { opacity: 0, scale: 0.96, transition: { duration: 0.1 } },
+  transition: {
+    duration: 0.18, ease: [0.23, 1, 0.32, 1],
+    layout: { duration: 0.22, ease: [0.645, 0.045, 0.355, 1] },
+  },
 } as const;
-const PRESS = { whileTap: { scale: 0.9 } } as const;
 
 function Chip({ name, id, onRemove, children }: { name: string; id: string; onRemove: () => void; children: ReactNode }) {
   return (
     <motion.span className="chip" data-chip={id} {...CHIP}>
-      <span className="chip-name">{name.replace(/_/g, " ")}</span>
+      <span className="chip-name">{words(name)}</span>
       {children}
-      <motion.button className="chip-x" onClick={onRemove} aria-label={`remove ${name.replace(/_/g, " ")} filter`} {...PRESS}>×</motion.button>
+      <button className="chip-x" onClick={onRemove} aria-label={`remove ${words(name)} filter`}>×</button>
     </motion.span>
   );
 }
@@ -164,7 +170,7 @@ function FilterValue({ field, value, data, onChange }: {
 }) {
   const spec: FilterUi = FILTER_UI[field];
   const opts = optionsFor(field, data);
-  const name = field.replace(/_/g, " ");
+  const name = words(field);
   const cast = (raw: string): Scalar =>
     typeof opts[0]?.value === "number" ? Number(raw)
     : typeof opts[0]?.value === "boolean" ? raw === "true" : raw;
@@ -393,199 +399,210 @@ export function App() {
     .find(({ spec, v }) => spec.splitBy && Array.isArray(v) && v.length > 1 && q.groupBy !== spec.splitBy);
 
   const read = asked && !asked.reading ? asked : null;
-  const examples = (
-    <ul className="examples">
-      {EXAMPLES.map((x) => (
-        <li key={x.text}>
-          <motion.button onClick={() => set(x.q)} {...PRESS}>
-            {x.text}<span>{x.view}</span>
-          </motion.button>
-        </li>
-      ))}
-    </ul>
-  );
+  const busy = Boolean(asked?.reading) || pending != null;
 
   return (
     <MotionConfig reducedMotion="user">
-    <main>
-      <header>
-        <h1>AskCric</h1>
-        <p>19 seasons of the IPL. Ask in plain English, then correct any chip.</p>
+    {/* The page is a drawing sheet: two rails bound the column and a rule opens each section.
+        All of it is borders in ui.css — nothing here draws a line. */}
+    <div className="page">
+      <header className="sheet">
+        <div className="col masthead">
+          <a className="brand" href="./"><span className="mark" aria-hidden />AskCric</a>
+          <span className="meta">IPL 2008–2026</span>
+        </div>
       </header>
 
-      <form className="ask" onSubmit={(e) => {
-        e.preventDefault();
-        void ask(new FormData(e.currentTarget).get("q") as string);
-      }}>
-        <input ref={askBox} name="q" type="search" autoFocus autoComplete="off" aria-label="ask a question"
-               aria-keyshortcuts="/" placeholder="Kohli against left-arm pace at the death" />
-        <kbd aria-hidden>/</kbd>
-        <button type="submit" disabled={asked?.reading || pending != null}>
-          {asked?.reading ? "reading…" : "ask"}
-        </button>
-      </form>
-      {read?.error && (
-        <p className="hint" role="status">
-          The model could not be reached, so only the parts that need none — names, seasons, overs
-          — were filled in. The chips can do the rest.
-        </p>
-      )}
-      {read?.unknown.map((u) => (
-        <p className="hint" role="status" key={u.word}>
-          No player is called “{u.word}”, so nobody was filtered on.{" "}
-          <button onClick={() => retype(read.text.replace(u.word, u.canonical))}>ask about {u.canonical}</button>
-        </p>
-      ))}
-
-      {!db && (
-        <section className="boot" aria-label="loading">
-          {failed ? (
-            <p className="decline" role="alert">The database did not start — {failed}. Reloading usually fixes it.</p>
-          ) : (
-            <ol role="status">
-              {BOOT.map((step, i) => {
-                const at = BOOT.indexOf(status);
-                return <li key={step} className={i < at ? "done" : i === at ? "now" : ""}>{step}</li>;
-              })}
-            </ol>
-          )}
-          <p>
-            {pending ? "Your question runs the moment the data is in." :
-              "The first visit downloads about 9MB — the database and all 19 seasons — and then every answer is instant."}
+      <section className="sheet" aria-labelledby="ask-title">
+        <div className="col" data-n="01" data-name="Ask">
+          <p className="eyebrow">Sheet 01 · Ask</p>
+          <h1 id="ask-title">Every IPL ball since 2008. <span>Ask it plainly.</span></h1>
+          <p className="lede">
+            Type a question in plain English. It becomes a row of chips you can read and correct,
+            and the answer is worked out in your browser from the ball-by-ball record.
           </p>
-        </section>
-      )}
 
-      {/* The chips offer 736 batters and 19 seasons, and those lists are read out of the
-          Parquet — so the builder waits for the same boot the answers do. */}
-      {db && <section className="builder" aria-label="the question">
-        <AnimatePresence initial={false}>
-          {(Object.keys(q.filters) as FilterField[]).map((f) => (
-            <Chip key={f} id={f} name={f} onRemove={removing(() => dropFilter(f))}>
-              <FilterValue field={f} value={q.filters[f]} data={data} onChange={(v) => setFilter(f, v)} />
-            </Chip>
-          ))}
+          <form className="ask" onSubmit={(e) => {
+            e.preventDefault();
+            void ask(new FormData(e.currentTarget).get("q") as string);
+          }}>
+            <label className="field">
+              <span className="tag">Ask</span>
+              <input ref={askBox} name="q" type="search" autoFocus autoComplete="off" aria-label="ask a question"
+                     aria-keyshortcuts="/" placeholder="Kohli against left-arm pace at the death" />
+              <kbd aria-hidden>/</kbd>
+            </label>
+            <button type="submit" disabled={busy}>
+              {asked?.reading ? "Reading…" : "Ask"}<kbd aria-hidden>↵</kbd>
+            </button>
+          </form>
 
-          {q.groupBy && (
-            <Chip key="groupBy" id="groupBy" name="one row per" onRemove={removing(() => patch({ groupBy: null, limit: null }))}>
-              <Pick label="one row per" value={q.groupBy} onChange={(v) => patch({ groupBy: v as GroupBy })}
-                    options={Object.keys(GROUP_BY).map((g) => ({ value: g, label: g.replace(/_/g, " ") }))} />
-            </Chip>
-          )}
+          {/* The chips offer 736 batters and 19 seasons, and those lists are read out of the
+              Parquet — so the builder waits for the same boot the answers do, in the same space. */}
+          <div className="chips">
+            <span className="tag">Chips</span>
+            {!db ? <span className="waiting">{failed ? "—" : `${status}…`}</span> : (
+              <div className="builder" aria-label="the question" role="group">
+                <AnimatePresence initial={false}>
+                  {(Object.keys(q.filters) as FilterField[]).map((f) => (
+                    <Chip key={f} id={f} name={f} onRemove={removing(() => dropFilter(f))}>
+                      <FilterValue field={f} value={q.filters[f]} data={data} onChange={(v) => setFilter(f, v)} />
+                    </Chip>
+                  ))}
 
-          {q.metric && (
-            <Chip key="metric" id="metric" name="ranked by" onRemove={removing(() => setMetric(null))}>
-              <Pick label="ranked by" value={q.metric} onChange={(v) => setMetric(v as MetricId)}
-                    options={METRIC_IDS.map((m) => ({ value: m, label: m.replace(/_/g, " ") }))} />
-            </Chip>
-          )}
+                  {q.groupBy && (
+                    <Chip key="groupBy" id="groupBy" name="one row per" onRemove={removing(() => patch({ groupBy: null, limit: null }))}>
+                      <Pick label="one row per" value={q.groupBy} onChange={(v) => patch({ groupBy: v as GroupBy })}
+                            options={Object.keys(GROUP_BY).map((g) => ({ value: g, label: words(g) }))} />
+                    </Chip>
+                  )}
 
-          {q.metric && q.dir && (
-            <Chip key="dir" id="dir" name="order" onRemove={removing(() => patch({ dir: null }))}>
-              <Pick label="order" value={q.dir} onChange={(v) => patch({ dir: v as "asc" | "desc" })}
-                    options={[{ value: "desc", label: "highest first" }, { value: "asc", label: "lowest first" }]} />
-            </Chip>
-          )}
+                  {q.metric && (
+                    <Chip key="metric" id="metric" name="ranked by" onRemove={removing(() => setMetric(null))}>
+                      <Pick label="ranked by" value={q.metric} onChange={(v) => setMetric(v as MetricId)}
+                            options={METRIC_IDS.map((m) => ({ value: m, label: words(m) }))} />
+                    </Chip>
+                  )}
 
-          {q.having && (
-            <Chip key="at least" id="at least" name="at least" onRemove={removing(() => patch({ having: null }))}>
-              <input type="number" min={1} value={q.having.min} aria-label="minimum"
-                     onChange={(e) => patch({ having: { ...q.having!, min: Math.max(1, Number(e.target.value) || 1) } })} />
-              <Pick label="qualifier" value={q.having.metric}
-                    onChange={(v) => patch({ having: { ...q.having!, metric: v as MetricId } })}
-                    options={sameGrain.map((m) => ({ value: m, label: m.replace(/_/g, " ") }))} />
-            </Chip>
-          )}
+                  {q.metric && q.dir && (
+                    <Chip key="dir" id="dir" name="order" onRemove={removing(() => patch({ dir: null }))}>
+                      <Pick label="order" value={q.dir} onChange={(v) => patch({ dir: v as "asc" | "desc" })}
+                            options={[{ value: "desc", label: "highest first" }, { value: "asc", label: "lowest first" }]} />
+                    </Chip>
+                  )}
 
-          {q.limit != null && (
-            <Chip key="top" id="top" name="top" onRemove={removing(() => patch({ limit: null }))}>
-              <input type="number" min={1} max={100} value={q.limit} aria-label="how many rows"
-                     onChange={(e) => patch({ limit: Math.min(100, Math.max(1, Number(e.target.value) || 1)) })} />
-            </Chip>
-          )}
+                  {q.having && (
+                    <Chip key="at least" id="at least" name="at least" onRemove={removing(() => patch({ having: null }))}>
+                      <input type="number" min={1} value={q.having.min} aria-label="minimum"
+                             onChange={(e) => patch({ having: { ...q.having!, min: Math.max(1, Number(e.target.value) || 1) } })} />
+                      <Pick label="qualifier" value={q.having.metric}
+                            onChange={(v) => patch({ having: { ...q.having!, metric: v as MetricId } })}
+                            options={sameGrain.map((m) => ({ value: m, label: words(m) }))} />
+                    </Chip>
+                  )}
 
-          {/* Decision 13: what the model was torn about opens as a chip showing its first guess. */}
-          {read?.maybe.map((m) => (
-            <motion.span key={`maybe-${m.key}`} className="chip maybe" {...CHIP}>
-              <span className="chip-name">{({ groupBy: "one row per", metric: "ranked by", dir: "order" } as Record<string, string>)[m.key] ?? m.key.replace(/_/g, " ")}</span>
-              <span>{m.label.replace(/_/g, " ")}?</span>
-              <span className="sure">{Math.round(m.confidence * 100)}% sure</span>
-              <motion.button className="use" onClick={() => take(m.key)} {...PRESS}>use</motion.button>
-              <motion.button className="chip-x" onClick={() => decline(m.key)} aria-label={`dismiss ${m.label}`} {...PRESS}>×</motion.button>
-            </motion.span>
-          ))}
+                  {q.limit != null && (
+                    <Chip key="top" id="top" name="top" onRemove={removing(() => patch({ limit: null }))}>
+                      <input type="number" min={1} max={100} value={q.limit} aria-label="how many rows"
+                             onChange={(e) => patch({ limit: Math.min(100, Math.max(1, Number(e.target.value) || 1)) })} />
+                    </Chip>
+                  )}
 
-          <motion.span key="controls" className="controls" layout="position">
-            <select ref={addMenu} className="add" value="" aria-label="add a chip" onChange={(e) => e.target.value && add(e.target.value)}>
-              <option value="">+ add…</option>
-              {unset.map((u) => <option key={u} value={u}>{u.replace(/_/g, " ")}</option>)}
-            </select>
-            {!isEmpty(q) && <button className="clear" onClick={() => set(EMPTY)}>clear</button>}
-          </motion.span>
-        </AnimatePresence>
-      </section>}
+                  {/* Decision 13: what the model was torn about opens as a chip showing its first guess. */}
+                  {read?.maybe.map((m) => (
+                    <motion.span key={`maybe-${m.key}`} className="chip maybe" {...CHIP}>
+                      <span className="chip-name">{({ groupBy: "one row per", metric: "ranked by", dir: "order" } as Record<string, string>)[m.key] ?? words(m.key)}</span>
+                      <span>{words(m.label)}?</span>
+                      <span className="sure">{Math.round(m.confidence * 100)}%</span>
+                      <button className="use" onClick={() => take(m.key)}>use</button>
+                      <button className="chip-x" onClick={() => decline(m.key)} aria-label={`dismiss ${m.label}`}>×</button>
+                    </motion.span>
+                  ))}
 
-      {pooled && (
-        <p className="hint">
-          {(pooled.v as Scalar[]).length} {pooled.f.replace(/_/g, " ")}s are added together into one
-          row.{" "}
-          <button onClick={() => patch({ groupBy: pooled.spec.splitBy! })}>
-            give each one its own row
-          </button>
-        </p>
-      )}
-
-      {broken && (
-        <p className="decline" role="status">That link does not fit the vocabulary: {broken}.</p>
-      )}
-
-      {db && isEmpty(q) && read && (
-        <div className="empty">
-          <p>
-            Nothing in that question fits the vocabulary yet, so nothing ran. Build it out of chips
-            instead — and this is exactly the question worth telling us about. Or start from one of
-            these:
-          </p>
-          {examples}
+                  <motion.span key="controls" className="controls" layout="position" transition={CHIP.transition}>
+                    <select ref={addMenu} className="add" value="" aria-label="add a chip" onChange={(e) => e.target.value && add(e.target.value)}>
+                      <option value="">+ add</option>
+                      {unset.map((u) => <option key={u} value={u}>{words(u)}</option>)}
+                    </select>
+                    {!isEmpty(q) && <button className="clear" onClick={() => set(EMPTY)}>clear</button>}
+                  </motion.span>
+                </AnimatePresence>
+              </div>
+            )}
+          </div>
         </div>
-      )}
+      </section>
 
-      {db && isEmpty(q) && !asked && (
-        <div className="empty">
-          <p>Ask a question above, or build one out of chips. A few to start from:</p>
-          {examples}
+      <section className="sheet answer-sheet" aria-label="the answer">
+        <div className="col" data-n="02" data-name="Answer">
+          <p className="eyebrow">Sheet 02 · Answer</p>
+
+          {/* Everything the app has to admit sits in one place, above whatever it answered. */}
+          {read?.error && (
+            <p className="hint" role="status">
+              The model could not be reached, so only the parts that need none — names, seasons, overs
+              — were filled in. The chips can do the rest.
+            </p>
+          )}
+          {read?.unknown.map((u) => (
+            <p className="hint" role="status" key={u.word}>
+              No player is called “{u.word}”, so nobody was filtered on.{" "}
+              <button onClick={() => retype(read.text.replace(u.word, u.canonical))}>ask about {u.canonical}</button>
+            </p>
+          ))}
+          {pooled && (
+            <p className="hint">
+              {(pooled.v as Scalar[]).length} {words(pooled.f)}s are added together into one row.{" "}
+              <button onClick={() => patch({ groupBy: pooled.spec.splitBy! })}>give each one its own row</button>
+            </p>
+          )}
+          {broken && <p className="decline" role="status">That link does not fit the vocabulary: {broken}.</p>}
+          {result?.error && (
+            <p className="decline" role="status">That question does not fit the vocabulary: {result.error}.</p>
+          )}
+
+          {!db && (
+            <div className="boot" aria-label="loading">
+              {failed ? (
+                <p className="decline" role="alert">The database did not start — {failed}. Reloading usually fixes it.</p>
+              ) : (
+                <ol role="status">
+                  {BOOT.map((step, i) => {
+                    const at = BOOT.indexOf(status);
+                    return <li key={step} className={i < at ? "done" : i === at ? "now" : ""}>{step}</li>;
+                  })}
+                </ol>
+              )}
+              <p>
+                {pending ? "Your question runs the moment the data is in." :
+                  "The first visit downloads about 9MB — the database and all 19 seasons — and then every answer is instant."}
+              </p>
+            </div>
+          )}
+
+          {db && isEmpty(q) && (
+            <div className="empty">
+              <p>
+                {read ? "Nothing in that question fits the vocabulary yet, so nothing ran. Build it out of " +
+                        "chips instead — and this is exactly the question worth telling us about. Or start from one of these:"
+                      : "Ask a question above, or build one out of chips. A few to start from:"}
+              </p>
+              <ul className="examples">
+                {EXAMPLES.map((x) => (
+                  <li key={x.text}>
+                    <button onClick={() => set(x.q)}><span>{x.view}</span>{x.text}</button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {result?.rows && (
+            <Answer rows={result.rows} q={result.q}
+                    means={result.q.groupBy ? `one row per ${words(result.q.groupBy)}`
+                                            : "one row: everything that matched, added together"} />
+          )}
+
+          {result?.sql && (
+            <details className="sql">
+              <summary>the SQL this ran</summary>
+              <pre>{result.sql}</pre>
+            </details>
+          )}
         </div>
-      )}
+      </section>
 
-      {result?.error && (
-        <p className="decline" role="status">
-          That question does not fit the vocabulary: {result.error}.
-        </p>
-      )}
-
-      {result?.rows && (
-        <Answer rows={result.rows} q={result.q}
-                means={result.q.groupBy ? `one row per ${result.q.groupBy.replace(/_/g, " ")}`
-                                        : "one row: everything that matched, added together"} />
-      )}
-
-      {result?.sql && (
-        <details className="sql">
-          <summary>the SQL this ran</summary>
-          <pre>{result.sql}</pre>
-        </details>
-      )}
-
-      <footer>
-        Match data from <a href="https://cricsheet.org">Cricsheet</a>, under ODC-BY.
+      <footer className="sheet">
+        <div className="col">
+          Match data from <a href="https://cricsheet.org">Cricsheet</a>, under ODC-BY. Runs entirely in your browser.
+        </div>
       </footer>
-    </main>
+    </div>
     </MotionConfig>
   );
 }
 
 // ── the three views ───────────────────────────────────────────────────────────────────────────
-const label = (c: string) => c.replace(/_/g, " ");
 const figure = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
 
 /**
@@ -610,13 +627,13 @@ function Answer({ rows, q, means }: { rows: Row[]; q: Query; means: string }) {
   if (!rows.length) return <p className="empty">No rows — every delivery was filtered out.</p>;
   const view = rows.length === 1 ? "stat" : q.groupBy === "season" ? "chart" : "table";
   return (
-    <motion.div key={view} className="answer" initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-                transition={{ duration: 0.15, ease: "easeOut" }}>
+    // Keyed by view, so a new kind of answer remounts and plays its entrance (ui.css) once.
+    <div key={view} className="answer">
+      <p className="count">{rows.length} {rows.length === 1 ? "row" : "rows"} · {means}</p>
       {view === "stat" ? <StatLine row={rows[0]!} q={q} />
         : view === "chart" ? <SeasonChart rows={rows} q={q} />
         : <Ranked rows={rows} q={q} />}
-      <p className="count">{rows.length} {rows.length === 1 ? "row" : "rows"} · {means}</p>
-    </motion.div>
+    </div>
   );
 }
 
@@ -631,7 +648,7 @@ function StatLine({ row, q }: { row: Row; q: Query }) {
       <dl>
         {[lead!, ...stats.filter((c) => c !== lead)].map((c) => (
           <div key={c} className={c === lead ? "lead" : ""}>
-            <dt>{label(c)}</dt>
+            <dt>{words(c)}</dt>
             <dd>{cell(row[c]!, false)}</dd>
           </div>
         ))}
@@ -649,7 +666,7 @@ function Ranked({ rows, q }: { rows: Row[]; q: Query }) {
   const shown = ranked ? [...who, ranked, ...all.filter((c) => !who.includes(c) && c !== ranked)] : all;
   // Level on the metric is level in rank — 1, 2, 2, 4 — so a tie never reads as an order.
   const rank = (i: number) => rows.findIndex((r) => r[ranked!] === rows[i]![ranked!]) + 1;
-  const head = (c: string) => (c === "name" ? label(q.groupBy === "team_innings" ? "team" : q.groupBy ?? c) : label(c));
+  const head = (c: string) => (c === "name" ? words(q.groupBy === "team_innings" ? "team" : q.groupBy ?? c) : words(c));
   const num = (c: string) => typeof rows[0]![c] === "number" && !keys.includes(c);
   return (
     <div className="scroll">
@@ -688,82 +705,49 @@ const niceStep = (max: number, ticks = 4) => {
 };
 
 /**
- * Rows keyed by season: one series, so no legend — the caption names it. Inline SVG, drawn at the
- * width it is shown so the labels stay 12px on a phone. A season with no row is a gap, not a zero.
- * Bars morph when the question changes, which is the feedback a spinner would otherwise give.
+ * Rows keyed by season: one series, so no legend — the caption names it. Plain HTML in a grid, so
+ * the browser lays it out: one column per season, and a bar is that column's full height scaled
+ * to its value. There is nothing to measure, so the bars cannot disagree with their labels — an
+ * SVG drawn at a measured width once left them stranded at the old one. A season with no row is a
+ * gap, not a zero. Bars grow in and morph between answers with a CSS transition (ui.css), which is
+ * the feedback a spinner would otherwise give; the value on hover is CSS too.
  */
 function SeasonChart({ rows, q }: { rows: Row[]; q: Query }) {
   const { stats } = columnsOf(rows, q);
   const column = q.metric && stats.includes(q.metric) ? q.metric : stats[0]!;
-  const reduce = useReducedMotion();
-  const box = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(640);
-  const [hot, setHot] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    const measure = () => box.current && setWidth(box.current.clientWidth);
-    measure();
-    addEventListener("resize", measure);
-    return () => removeEventListener("resize", measure);
-  }, []);
 
   const bySeason = new Map(rows.map((r) => [Number(r.season), r[column]]));
   const years = [...bySeason.keys()];
   const first = Math.min(...years), last = Math.max(...years);
   const seasons = Array.from({ length: last - first + 1 }, (_, i) => first + i);
   const value = (s: number) => { const v = bySeason.get(s); return typeof v === "number" ? v : null; };
-  const values = seasons.map(value).filter((v): v is number => v !== null);
-  const peak = Math.max(0, ...values);
+  const peak = Math.max(0, ...seasons.map(value).filter((v): v is number => v !== null));
   const step = niceStep(peak);
   const top = Math.max(step, Math.ceil(peak / step) * step);
-
-  const H = 240, left = 44, bottom = 24, above = 20;
-  const band = (width - left) / seasons.length;
-  const bar = Math.max(2, Math.min(24, band - 4));
-  const y = (v: number) => above + (1 - v / top) * (H - above - bottom);
-  const base = y(0);
-  // Rounded at the data end, square at the baseline.
-  const shape = (x: number, v: number) => {
-    const t = y(v), r = Math.min(4, bar / 2, base - t);
-    return `M${x},${base} V${t + r} Q${x},${t} ${x + r},${t} H${x + bar - r} Q${x + bar},${t} ${x + bar},${t + r} V${base} Z`;
-  };
-  const stride = Math.ceil(34 / band);
   const best = seasons.find((s) => value(s) === peak);
-  const said = new Set([best, seasons.at(-1), hot === null ? undefined : seasons[hot]]);
+  const pct = (v: number) => `${(v / top) * 100}%`;
 
   return (
-    <figure className="chart" ref={box}>
-      <figcaption>{label(column)}, season by season</figcaption>
-      <svg width={width} height={H} role="img"
-           aria-label={`${label(column)} by season, ${first} to ${last}. Highest ${best}: ${figure.format(peak)}.`}>
+    <figure className="chart">
+      <figcaption>{words(column)}, season by season</figcaption>
+      <div className="plot" role="img"
+           aria-label={`${words(column)} by season, ${first} to ${last}. Highest ${best}: ${figure.format(peak)}.`}>
         {Array.from({ length: top / step + 1 }, (_, i) => i * step).map((t) => (
-          <g key={t}>
-            <line className="grid" x1={left} x2={width} y1={y(t)} y2={y(t)} />
-            <text className="tick" x={left - 8} y={y(t)} dy="0.32em" textAnchor="end">{figure.format(t)}</text>
-          </g>
+          <span key={t} className="tick" style={{ bottom: pct(t) }}>{figure.format(t)}</span>
         ))}
-        {seasons.map((s, i) => {
-          const v = value(s);
-          const x = left + i * band + (band - bar) / 2;
-          return (
-            <g key={s} data-season={s} data-value={v ?? ""} className={hot === i ? "hot" : ""}
-               onPointerEnter={() => setHot(i)} onPointerLeave={() => setHot(null)}>
-              <rect className="hit" x={left + i * band} y={above} width={band} height={H - above} />
-              {v !== null && (
-                <motion.path className="bar" initial={{ d: shape(x, 0) }} animate={{ d: shape(x, v) }}
-                             transition={{ duration: reduce ? 0 : 0.25, ease: [0.215, 0.61, 0.355, 1] }} />
-              )}
-              {said.has(s) && (
-                <text className="value" x={x + bar / 2} y={v === null ? base - 6 : y(v) - 6} textAnchor="middle">
-                  {v === null ? "—" : figure.format(v)}
-                </text>
-              )}
-              {(i % stride === 0 || hot === i) && (
-                <text className="tick" x={x + bar / 2} y={H - 6} textAnchor="middle">{`'${String(s).slice(2)}`}</text>
-              )}
-            </g>
-          );
-        })}
-      </svg>
+        <ol className="bars">
+          {seasons.map((s) => {
+            const v = value(s);
+            return (
+              <li key={s} data-season={s} data-value={v ?? ""} className={s === best || s === last ? "said" : ""}>
+                {v !== null && <i className="bar" style={{ transform: `scaleY(${v / top})` }} />}
+                <b className="value" style={{ bottom: pct(v ?? 0) }}>{v === null ? "—" : figure.format(v)}</b>
+                <span className="year">{`'${String(s).slice(2)}`}</span>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
       {/* Tooltips enhance, never gate: every number is here without a pointer. */}
       <details className="numbers">
         <summary>the numbers</summary>

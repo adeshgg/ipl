@@ -443,7 +443,7 @@ whose batter it is, Kohli 231) and two `pnpm sql` spots (Kohli 40.42, balls face
 
 **The three views are three `if`s in `Answer`** (`src/app.tsx`), on `rows.length` and
 `q.groupBy` and nothing else: one row is a stat line led by the ranked metric or the first of the
-bundle, rows keyed by season are an inline-SVG column chart, anything else is the ranked table. No
+bundle, rows keyed by season are a column chart (HTML in a CSS grid since the review after step 6), anything else is the ranked table. No
 view field, no model. `pnpm smoke` opens one link per view and checks the number against Node:
 Kohli vs left-arm pace 1,437 as a stat line, Kohli's 2016 bar at 973 of 19, and 2024's sixes table
 with Abhishek Sharma first on 42.
@@ -464,7 +464,8 @@ table ranks ties level (1, 2, 2, 4): Klaasen and Kohli both hit 38 sixes in 2024
 
 - *Chips move as objects* (motion.dev): a new chip pops in, a removed one shrinks out, and the rest
   slide into the gap. `MotionConfig reducedMotion="user"` turns the movement off; the chart's bars,
-  which morph between answers instead of a spinner, check `useReducedMotion` themselves. motion
+  which morph between answers instead of a spinner, are a CSS transition under the stylesheet's
+  reduced-motion rule. motion
   costs ~45KB gzipped on a ~9.4MB first visit.
 - *First load is a list of steps*, not a throbber, and the text box works from the first frame: a
   question typed while the data arrives runs the moment it lands (`pnpm smoke` types that way).
@@ -494,6 +495,42 @@ table ranks ties level (1, 2, 2, 4): Klaasen and Kohli both hit 38 sixes in 2024
 - *A hand-edited link* with an unknown name or a wrongly shaped chip declines out loud; `pnpm smoke`
   opens one.
 - *`ORDER BY` tie-break*, above.
+
+## What the review after step 6 changed
+
+**The chart drew bars over the wrong seasons, and no check noticed.** It was an SVG drawn at a
+width measured after the first render, with motion morphing each bar's path from the old layout
+to the new one. The bars stopped at the old layout: Kohli's 973 label stood over 2016 while the
+tallest bar stood over 2015, and 2024-26 had labels and no bars. `pnpm smoke` checked the
+`data-value` attribute, which was right all along. The chart is now HTML in a CSS grid, one column
+per season, with each bar a `scaleY` of its column, so there is nothing to measure and a bar cannot
+leave its season. It grows in with `@starting-style` and morphs with a CSS transition, and hover is
+CSS as well. That removed the resize listener, the path math, the hover state and
+`useReducedMotion`. `pnpm smoke` now checks that the tallest bar on screen is the 2016 one.
+
+**Boot overlaps its two waits.** `db.ts` starts the Parquet download before instantiating the wasm
+instead of after. Step 1 measured ~515ms and ~887ms, which used to add up.
+
+**The page is a drawing sheet.** Two rails bound the column for the full height of the page, a
+rule opens each section, crosshairs mark where they meet, and the gutters carry the sheet number
+and name. All of it is borders and pseudo-elements in `ui.css`. There are no webfonts (system sans
+and mono) and there is a light scheme.
+
+**Nothing jumps.** The builder row keeps its height while boot runs in it. The answer sheet
+reserves its space, so boot, the examples and an answer swap without moving the footer. Every note
+(model unreachable, unknown name, pooled chip, broken link) has one slot above the answer instead
+of pushing the chips down. The Ask button has a fixed width, so "Reading…" moves nothing. The
+empty state keeps its examples while a question is read and only changes its sentence.
+
+**Motion is quieter.** Chips fade from 0.96 over 180ms with ease-out, leave in 100ms and slide over
+220ms with ease-in-out, with no spring and no bounce, because they are edited dozens of times a
+session. Press feedback is a CSS `:active` at 0.97 instead of a 0.9 `whileTap`. motion is now used
+only for chips, which is the one thing CSS cannot do (exit and FLIP). A new kind of answer fades
+in once, and the same kind updating in place does not animate.
+
+**Left alone on purpose:** the sixteen explicit `WHERE` lines in `sql.ts` (a data-driven loop
+would be shorter and harder to read against `pnpm sql`'s asserts), and JSON in the hash (the
+existing `ponytail:`).
 
 ## Build order
 
