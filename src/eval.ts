@@ -49,7 +49,7 @@ const fieldsOf = (q: Query): Record<string, string> => {
 const tally = new Map<string, { ok: number; n: number }>();
 const raw: { a: Answer; ok: boolean }[] = [];
 const misses: string[] = [];
-let exact = 0, errors = 0, ms = 0;
+let exact = 0, errors = 0, ms = 0, oneClick = 0;
 
 const supported = CASES.filter((cs) => cs.expect);
 console.log(`\nclassifying ${supported.length} questions (threshold ${THRESHOLD})\n`);
@@ -80,7 +80,14 @@ for (const cs of supported) {
       if (!ok) wrong.push(`${k}: want ${want[k] ?? "—"}, got ${have[k] ?? "—"}` +
                           (a ? `  (model: ${a.label} ${a.confidence.toFixed(2)})` : ""));
     }
-    if (wrong.length) misses.push(`${cs.id}  "${cs.q}"\n      ${wrong.join("\n      ")}`);
+    // Decision 13: a miss the offer chips repair — one of them, or all — is a click, not a wrong answer.
+    const keys = got.maybe.map((m) => m.key);
+    const offered = [keys, ...keys.map((k) => [k])].some((ks) => {
+      const f = fieldsOf(got.accept(ks));
+      return Object.keys(f).length === Object.keys(want).length && Object.entries(want).every(([k, v]) => f[k] === v);
+    });
+    if (offered && wrong.length) oneClick++;
+    if (wrong.length) misses.push(`${cs.id}  "${cs.q}"${offered ? "  — the offer chips fix it" : ""}\n      ${wrong.join("\n      ")}`);
     else exact++;
   })();
 }
@@ -104,5 +111,5 @@ console.log(`  applied (≥ ${THRESHOLD})  ${pct(above.filter((r) => r.ok).lengt
             `${pct(above.length, raw.length).trim()} of all answers clear the bar`);
 
 if (misses.length) console.log(`\nmisses\n  ${misses.join("\n  ")}`);
-console.log(`\n${exact}/${supported.length} exact · ${(ms / supported.length / 1000).toFixed(2)}s per question\n`);
+console.log(`\n${exact}/${supported.length} exact · ${oneClick} more one click away · ${(ms / supported.length / 1000).toFixed(2)}s per question\n`);
 if (errors) { console.error(`${errors} question(s) never reached the classifier`); process.exit(1); }

@@ -17,7 +17,7 @@
 import { DuckDBInstance } from "@duckdb/node-api";
 import { CASES, CATEGORIES, byCategory } from "./cases";
 import { PEOPLE_SQL, peopleFrom } from "./classify";
-import { lex } from "./lexer";
+import { headToHead, lex, nearMisses } from "./lexer";
 import {
   FILTER_FIELDS, GROUP_BY, METRICS, naturalDir, grainOf,
   type FilterField, type GroupBy, type MetricId,
@@ -87,6 +87,17 @@ for (const cs of CASES) {
   for (const [k, [a, b]] of wrong) fail(cs.id, `the lexer read ${k} as ${JSON.stringify(a ?? null)}, labelled ${JSON.stringify(b ?? null)}`);
   if (!wrong.length) lexed++;
 }
+
+// The text box's two refusals: a word one typo from a player, and a head-to-head of two teams.
+// Neither may fire on a question it has no business with, and each must fire on the one it is for.
+for (const cs of CASES) {
+  const lx = lex(cs.q, people);
+  for (const m of nearMisses(lx.masked, people)) fail(cs.id, `"${m.word}" read as a misspelt ${m.canonical}`);
+  if (headToHead(cs.q, lx.mentions) !== (cs.unsupported === true))
+    fail(cs.id, `head-to-head is ${!cs.unsupported}, expected ${cs.unsupported === true}`);
+}
+const typo = nearMisses(lex("Kohly vs spin", people).masked, people)[0]?.canonical;
+if (typo !== "Virat Kohli") fail("Kohly vs spin", `expected a near miss for Virat Kohli, got ${typo ?? "none"}`);
 
 const ids = CASES.map((cs) => cs.id);
 for (const id of ids) if (ids.indexOf(id) !== ids.lastIndexOf(id)) fail(id, "duplicate case id");

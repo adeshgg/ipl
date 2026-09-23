@@ -3,31 +3,17 @@
 Ask questions about 19 seasons of IPL in plain English. One text box instead of twenty filtered
 pages.
 
-**Status: build-order steps 1–4 done (1–3 on 2026-09-20, 4 on 2026-09-23), then a correctness
-review of 1–4 on 2026-09-23.** The ETL and the three Parquet files exist and reconcile, the query
-object in `src/query.ts` is derived from the re-labelled corpus, the chips answer questions with no
-model, and the text box fills the same object through `src/classify.ts`. The review made the
-lexer's gazetteer the data, checks the lexer offline in `pnpm corpus`, and gave the ball grain a
-row per non-striker dismissal; *What the review after step 4 found* in NOTES.md has the detail and
-four known issues, each assigned to a step. **Next: build-order step 5, the three views.**
+**Status: all six build-order steps done** (1–3 on 2026-09-20, 4–6 on 2026-09-23). The ETL and
+the three Parquet files exist and reconcile, the query object in `src/query.ts` is derived from
+the re-labelled corpus, the chips answer questions with no model, the text box fills the same
+object through `src/classify.ts`, the answer is one of three views, and decision 19's motion,
+first-load, keyboard, empty-state and offer-chip work is in. *What steps 5 and 6 built* in NOTES.md
+has the detail. **Next: stop and use it** — NOTES.md's build order says so.
 
-**Step 5: the three views.** Today every answer is one plain table in `Answer` in `src/app.tsx`.
-Replace it with three views, chosen by the shape of the result (decision 11), never by the
-classifier:
-
-1. **One row → a stat line.** A player's record or a pooled figure, e.g. Kohli vs left-arm pace.
-2. **Rows keyed by `season` → a chart.** `groupBy: season` is the only such key today.
-3. **Anything else → the ranked table.** Leaderboards, comparisons, `batter_hand`/`bowler_kind`
-   splits.
-
-Those are the three `if`s. Branch on `rows` and `q.groupBy`; `Answer` gets only `rows` today, so pass it the group.
-Don't add a view field to the query object and don't ask the model. Draw the chart as inline SVG:
-no chart library, and it's one series. Motion, polish and decision 13's low-confidence chip are
-step 6, not this one.
-
-**Done when:** `pnpm smoke` has one check per view (its `link()` opens any query by URL), and
-`pnpm smoke`, `pnpm typecheck`, `pnpm corpus` and `pnpm sql` all pass. Then mark step 5 done in
-NOTES.md's build order and point this paragraph at step 6.
+**The three views are three `if`s** in `Answer` in `src/app.tsx` (decision 11): one row is a stat
+line, rows keyed by `season` are a chart, anything else is the ranked table. They branch on the
+rows and the query that produced them, never on the classifier; don't add a view field to the
+query object. The chart is inline SVG with no library.
 
 **The text box stays out of the way.** `src/classify.ts` is imported once by `app.tsx` and only
 ever calls `set()`, the same door a chip uses. Keep it deletable. Its check is `pnpm eval`, which
@@ -128,7 +114,7 @@ pnpm etl          # JSON + CSV -> public/data/*.parquet. Its 17 asserts are the 
 pnpm corpus       # the 63 cases: valid, every field demanded or justified, and the lexer reads each as labelled
 pnpm sql          # the same 63, compiled to SQL and run against the Parquet
 pnpm eval         # the 63 through the classifier, for real: accuracy and calibration (needs network)
-pnpm smoke        # the built app in headless Chrome: same question, same number, typed or clicked
+pnpm smoke        # the built app in headless Chrome: one check per view, typed or clicked, same number as Node
 pnpm bench        # the same wasm the browser runs, timed, in Node
 pnpm dev          # the app, at /. /spike.html is still step 1's measurement page
 pnpm build        # dist/ — the entire deployment, static files only

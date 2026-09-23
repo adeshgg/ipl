@@ -12,7 +12,7 @@
  *
  * Its check is `pnpm eval`, which runs every corpus question through here.
  */
-import { lex, qualifierMetric, type Mention, type People } from "./lexer";
+import { headToHead, lex, nearMisses, qualifierMetric, type Mention, type People } from "./lexer";
 // app.tsx imports this file once and nothing else of the text box, so the type travels with it.
 export type { People };
 import {
@@ -125,7 +125,22 @@ const roleDim = (m: Mention): Dim => ({
 
 // ── the answer, back into the object ─────────────────────────────────────────────────────────
 export interface Answer { label: string; confidence: number }
-export interface Classified { query: Query; answers: Record<string, Answer>; mentions: Mention[]; error?: string }
+/** An answer under the bar that the chips offer instead of dropping. Decision 13. */
+export interface Maybe { key: string; label: string; confidence: number }
+export interface Classified {
+  query: Query; answers: Record<string, Answer>; mentions: Mention[]; error?: string;
+  /** Words one typo from a player, asked about only when the question named nobody. */
+  unknown: { word: string; canonical: string }[];
+  maybe: Maybe[];
+  /** The same question, as if these `maybe` keys had cleared the bar. */
+  accept(keys: string[]): Query;
+}
+
+/**
+ * The floor for offering a below-bar answer. Under 0.60 the spike measured 34% correct, so an
+ * offer there is more often wrong than right; 0.5-0.9 is where step 4's six misses all sat.
+ */
+const OFFER = 0.5;
 
 /** A value the model may write, per filter. Anything not listed is written as the label itself. */
 const VALUE: Record<string, Record<string, unknown>> = {
@@ -138,6 +153,12 @@ const NAMED: Partial<Record<GroupBy, keyof Filters>> = { batter: "batter", bowle
 export async function classify(text: string, people: People): Promise<Classified> {
   const lx = lex(text, people);
   const players = lx.mentions.filter((m) => m.kind === "player");
+  const unknown = players.length ? [] : nearMisses(lx.masked, people);
+  const nothing = { filters: {}, groupBy: null, metric: null };
+  // Decision 15: a question the vocabulary cannot express runs nothing, and costs no request.
+  if (headToHead(text, lx.mentions))
+    return { query: nothing, answers: {}, mentions: lx.mentions, unknown, maybe: [], accept: () => nothing };
+
   const dims: Record<string, Dim> = { ...ATTRIBUTES, ...SHAPE };
   for (const m of players) dims[m.placeholder] = roleDim(m);
 
@@ -165,49 +186,63 @@ export async function classify(text: string, people: People): Promise<Classified
     // No model is still an answer: the lexer's half of the question goes through on its own.
     error = (e as Error).message;
   }
-  const sure = (k: string) => {
-    const a = answers[k];
-    return a && a.label !== NONE && a.confidence >= THRESHOLD ? a.label : null;
+
+  /** The object, with `taken` counted as sure. Rebuilt whole, so an accepted group gets its top-N. */
+  const build = (taken: string[]): Query => {
+    const sure = (k: string) => {
+      const a = answers[k];
+      return a && a.label !== NONE && (a.confidence >= THRESHOLD || taken.includes(k)) ? a.label : null;
+    };
+
+    // ── what the lexer owns ──
+    const f: Filters = {};
+    if (lx.seasons) f.season = lx.seasons;
+    if (lx.phaseHint) f.phase = lx.phaseHint;
+    if (lx.overRange) f.over = lx.overRange;
+    if (lx.battingPositions) f.position = lx.battingPositions;
+    const teams = lx.mentions.filter((m) => m.kind === "franchise").map((m) => m.id);
+    if (teams.length) f.team = teams;
+    // A name the lexer found is certain; only its side is a judgement, so a person is never dropped
+    // for a low-confidence role — the chip shows which side they landed on and one click moves them.
+    for (const m of players) {
+      const role = answers[m.placeholder]?.label === "bowler" ? "bowler" : "batter";
+      (f[role] ??= []).push(m.id);
+    }
+
+    // ── what the model owns ──
+    for (const k of Object.keys(ATTRIBUTES) as (keyof typeof ATTRIBUTES)[]) {
+      const v = sure(k);
+      if (v) (f as Record<string, unknown>)[k] = VALUE[k]?.[v] ?? v;
+    }
+    const groupBy = sure("groupBy") as GroupBy | null;
+    const metric = sure("metric") as MetricId | null;
+    const q: Query = { filters: f, groupBy, metric };
+    if (metric && sure("dir")) q.dir = naturalDir(metric) === "desc" ? "asc" : "desc";
+    if (metric && lx.qualifier) {
+      const m = qualifierMetric(lx.qualifier.noun, METRICS[metric].family);
+      // A qualifier on another table is not a HAVING clause; `corpus.ts` calls that a bug.
+      if (m && METRICS[m].grain === grainOf(q)) q.having = { metric: m, min: lx.qualifier.value };
+    }
+    // Two people on one side is a comparison — decision 8, and all three corpus questions that do
+    // it agree. ponytail: "Kohli and Rohit combined" would want the pool; the chip's split hint
+    // runs the other way for that, so add a "together" cue the day someone asks.
+    if (!q.groupBy) q.groupBy = (["batter", "bowler"] as const).find((r) => (f[r]?.length ?? 0) > 1) ?? null;
+    const named = q.groupBy && NAMED[q.groupBy];
+    const ids = named ? ((f[named] as unknown[] | undefined)?.length ?? 0) : 0;
+    // One named person split one row each is one row: the group says nothing, so it goes.
+    if (named && ids === 1) q.groupBy = null;
+    if (q.groupBy === "team_innings" || (named && ids === 0)) q.limit = lx.limit;
+    return q;
   };
 
-  // ── what the lexer owns ──
-  const f: Filters = {};
-  if (lx.seasons) f.season = lx.seasons;
-  if (lx.phaseHint) f.phase = lx.phaseHint;
-  if (lx.overRange) f.over = lx.overRange;
-  if (lx.battingPositions) f.position = lx.battingPositions;
-  const teams = lx.mentions.filter((m) => m.kind === "franchise").map((m) => m.id);
-  if (teams.length) f.team = teams;
-  // A name the lexer found is certain; only its side is a judgement, so a person is never dropped
-  // for a low-confidence role — the chip shows which side they landed on and one click moves them.
-  for (const m of players) {
-    const role = answers[m.placeholder]?.label === "bowler" ? "bowler" : "batter";
-    (f[role] ??= []).push(m.id);
-  }
+  const query = build([]);
+  const same = (a: Query, b: Query) => JSON.stringify(a) === JSON.stringify(b);
+  // Only an answer that would change the object is worth a chip: a group the rules above drop is not.
+  const maybe = (Object.keys({ ...ATTRIBUTES, ...SHAPE }))
+    .map((key) => ({ key, ...answers[key]! }))
+    .filter((a) => a.label && a.label !== NONE && a.confidence >= OFFER && a.confidence < THRESHOLD)
+    .filter((a) => !same(build([a.key]), query))
+    .sort((a, b) => b.confidence - a.confidence);
 
-  // ── what the model owns ──
-  for (const k of Object.keys(ATTRIBUTES) as (keyof typeof ATTRIBUTES)[]) {
-    const v = sure(k);
-    if (v) (f as Record<string, unknown>)[k] = VALUE[k]?.[v] ?? v;
-  }
-  const groupBy = sure("groupBy") as GroupBy | null;
-  const metric = sure("metric") as MetricId | null;
-  const q: Query = { filters: f, groupBy, metric };
-  if (metric && sure("dir")) q.dir = naturalDir(metric) === "desc" ? "asc" : "desc";
-  if (metric && lx.qualifier) {
-    const m = qualifierMetric(lx.qualifier.noun, METRICS[metric].family);
-    // A qualifier on another table is not a HAVING clause; `corpus.ts` calls that a bug.
-    if (m && METRICS[m].grain === grainOf(q)) q.having = { metric: m, min: lx.qualifier.value };
-  }
-  // Two people on one side is a comparison — decision 8, and all three corpus questions that do
-  // it agree. ponytail: "Kohli and Rohit combined" would want the pool; the chip's split hint
-  // runs the other way for that, so add a "together" cue the day someone asks.
-  if (!q.groupBy) q.groupBy = (["batter", "bowler"] as const).find((r) => (f[r]?.length ?? 0) > 1) ?? null;
-  const named = q.groupBy && NAMED[q.groupBy];
-  const ids = named ? ((f[named] as unknown[] | undefined)?.length ?? 0) : 0;
-  // One named person split one row each is one row: the group says nothing, so it goes.
-  if (named && ids === 1) q.groupBy = null;
-  if (q.groupBy === "team_innings" || (named && ids === 0)) q.limit = lx.limit;
-
-  return { query: q, answers, mentions: lx.mentions, error };
+  return { query, answers, mentions: lx.mentions, error, unknown, maybe, accept: build };
 }

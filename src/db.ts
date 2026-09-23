@@ -45,10 +45,11 @@ export async function boot(say: (step: string) => void): Promise<Db> {
   return {
     async query(sql) {
       const table = await conn.query(sql);
-      // Counts come back as BigInt, which React will not render and JSON will not serialise.
+      // Counts come back as BigInt and sums as Arrow's 128-bit integer object, neither of which
+      // React renders as a number. Every figure here is well inside a double.
       return table.toArray().map((r) => Object.fromEntries(
         Object.entries(r.toJSON() as Record<string, unknown>)
-          .map(([k, v]) => [k, typeof v === "bigint" ? Number(v) : v as Cell])));
+          .map(([k, v]) => [k, typeof v === "bigint" || (typeof v === "object" && v !== null) ? Number(v) : v as Cell])));
     },
   };
 }
