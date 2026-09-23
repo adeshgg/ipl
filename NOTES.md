@@ -572,6 +572,19 @@ the question in place (a modified click still opens a tab). Every token in `ui.c
 `light-dark()`, so a theme is one `data-theme` attribute, which the toggle writes and remembers,
 crossfading with a view transition. `pnpm smoke` checks both.
 
+**First load shows real progress.** On a throttled 10 Mbps connection the boot steps sat on their
+first line for ~30s with nothing moving, which reads as frozen. A bar under the steps now counts
+real bytes: the Parquet as `db.ts` streams it, and the wasm through duckdb's instantiation
+callback. The denominator is built in by `vite.config.ts`, because a compressed response's
+`content-length` is the compressed size while the bytes counted are decompressed. duckdb reports
+the wasm in bursts, so the bar can hold for a few seconds before it moves; it never runs ahead. Not
+a spinner — decision 19 still holds — it says how far along, not merely that something is
+happening.
+
+**`vercel.json` caches `/assets/` for a year, immutable.** Everything there has a content hash in
+its name, including the 7.8MB wasm, so a repeat visit makes no request for it at all. The Parquet
+in `/data/` is not hashed and keeps Vercel's default of revalidating.
+
 ## Build order
 
 The two unknowns that gated everything are closed, and all six steps are done. **Stop here and use

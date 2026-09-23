@@ -357,6 +357,11 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .boot li.done { color: var(--dim); }
 .boot li.done::before { background: var(--accent); border-color: var(--accent); }
 .boot p { margin: 0; font-size: 0.875rem; max-width: 34rem; }
+/* Real bytes, so it moves only as fast as the download does; a transition smooths the steps. */
+.load { display: flex; align-items: center; gap: 1rem; max-width: 34rem; margin: 0 0 1.25rem; }
+.load .track { flex: 1; height: 2px; background: var(--line); overflow: hidden; }
+.load i { display: block; height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(var(--k)); transition: transform 200ms linear; }
+.load .pct { width: 2.5rem; text-align: right; font: 0.75rem var(--mono); color: var(--dim); font-variant-numeric: tabular-nums; }
 
 .empty > p { margin: 0 0 1.5rem; color: var(--dim); max-width: 40rem; }
 

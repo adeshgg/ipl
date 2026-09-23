@@ -18,7 +18,7 @@
  * Decision 11: the view is chosen by the shape of the result, never by the classifier. The four
  * views, and the `if`s that choose between them, are `Answer` in views.tsx.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   FILTER_FIELDS, FILTER_UI, GROUP_BY, METRICS, grainOf, naturalDir,
@@ -273,7 +273,7 @@ function ThemeToggle() {
 let booting: Promise<Db> | null = null;
 
 /** The one real wait in the product, said step by step rather than spun. `boot` names the first two. */
-const BOOT = ["starting the database", "reading 19 seasons", "getting the chips ready"];
+const BOOT = ["downloading the database", "reading 19 seasons", "getting the chips ready"];
 
 /** One of each view, so the empty state shows what the chips can hold. Ids as in cases.ts. */
 const EXAMPLES: { text: string; view: string; q: Query }[] = [
@@ -296,6 +296,8 @@ export function App() {
   const [broken, setBroken] = useState(url.bad);
   const [db, setDb] = useState<Db | null>(null);
   const [status, setStatus] = useState(BOOT[0]!);
+  /** How much of the database has arrived, 0 to 1. Real bytes, so the bar never runs ahead. */
+  const [loaded, setLoaded] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);
   const [data, setData] = useState<Options>({});
   /** Carries the query it answered: rows are read against that one, never the one being typed. */
@@ -324,7 +326,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    (booting ??= boot(setStatus))
+    (booting ??= boot(setStatus, setLoaded))
       .then(async (ready) => {
         setStatus(BOOT[2]!);
         setData(optionsFrom(await ready.query(OPTION_SQL)));
@@ -598,6 +600,14 @@ export function App() {
                     return <li key={step} className={i < at ? "done" : i === at ? "now" : ""}>{step}</li>;
                   })}
                 </ol>
+              )}
+              {/* Outside the live list, so a screen reader hears the steps and not every percent. */}
+              {!failed && (
+                <div className="load" role="progressbar" aria-label="database downloaded"
+                     aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(loaded * 100)}>
+                  <span className="track"><i style={{ "--k": loaded } as CSSProperties} /></span>
+                  <span className="pct">{Math.round(loaded * 100)}%</span>
+                </div>
               )}
               <p>
                 {pending ? "Your question runs the moment the data is in." :
