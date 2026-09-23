@@ -131,8 +131,8 @@ const ratio = (num: string, den: string, scale = 1) =>
 
 const INNINGS_GRAIN =
   "Not demanded by the 61, which are matchup-heavy. Decision 1 says innings_player exists " +
-  "precisely for these, and the diagram's worked example 4 is 'most centuries by an overseas " +
-  "batter'. Without them the third grain has no metric at all.";
+  "precisely for these, and 'most centuries by an overseas batter' is the question it exists " +
+  "for. Without them the third grain has no metric at all.";
 
 /** A metric and a grain that do not match are unrepresentable by construction. */
 export const METRICS = {
