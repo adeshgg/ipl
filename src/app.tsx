@@ -15,10 +15,10 @@
  * `set()` — the same door a chip goes through. Delete the `classify` import and the <form>, and
  * everything else here still works.
  *
- * Decision 11: the view is chosen by the shape of the result, never by the classifier. One row is
- * a stat line, rows keyed by season are a chart, anything else is the ranked table. See `Answer`.
+ * Decision 11: the view is chosen by the shape of the result, never by the classifier. The four
+ * views, and the `if`s that choose between them, are `Answer` in views.tsx.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   FILTER_FIELDS, FILTER_UI, GROUP_BY, METRICS, grainOf, naturalDir,
@@ -27,6 +27,7 @@ import {
 import { compile, roleOf } from "./sql";
 import { boot, type Db, type Row } from "./db";
 import { PEOPLE_SQL, classify, peopleFrom, type Classified, type People } from "./classify";
+import { Answer, show, words } from "./views";
 
 type Scalar = string | number | boolean;
 /** `search` is what the user types; `label` is what the chip shows once they have picked. */
@@ -34,9 +35,6 @@ interface Option { value: Scalar; label: string; search?: string }
 type Options = Partial<Record<FilterField, Option[]>>;
 
 const METRIC_IDS = Object.keys(METRICS) as MetricId[];
-const show = (v: Scalar) => (typeof v === "boolean" ? (v ? "yes" : "no") : String(v));
-/** `batter_hand` is a field; "batter hand" is what a person reads. */
-const words = (s: string) => s.replace(/_/g, " ");
 
 // ── the query object, in the URL ──────────────────────────────────────────────────────────────
 const EMPTY: Query = { filters: {}, groupBy: null, metric: null };
@@ -230,12 +228,52 @@ function FilterValue({ field, value, data, onChange }: {
   return <Pick label={name} value={value as Scalar} options={opts} onChange={(v) => onChange(cast(v))} />;
 }
 
+// ── the theme ─────────────────────────────────────────────────────────────────────────────────
+type Theme = "light" | "dark";
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+const themeNow = (): Theme =>
+  (document.documentElement.dataset.theme as Theme | undefined) ?? (systemDark.matches ? "dark" : "light");
+
+/**
+ * Follows the system until pressed, then remembers. The colours are all `light-dark()` in ui.css,
+ * so a theme is one attribute on <html>, which index.html also sets before first paint. The swap
+ * is a view transition — a crossfade where it exists, an instant change where it does not.
+ */
+function ThemeToggle() {
+  const [theme, setTheme] = useState(themeNow);
+  useEffect(() => {
+    const follow = () => setTheme(themeNow());
+    systemDark.addEventListener("change", follow);
+    return () => systemDark.removeEventListener("change", follow);
+  }, []);
+  const next: Theme = theme === "dark" ? "light" : "dark";
+  const flip = () => {
+    const apply = () => {
+      document.documentElement.dataset.theme = next;
+      setTheme(next);
+    };
+    if (document.startViewTransition) document.startViewTransition(apply);
+    else apply();
+    try { localStorage.setItem("theme", next); } catch { /* private mode: it lasts this visit */ }
+  };
+  return (
+    <button className="theme" onClick={flip} aria-label={`switch to the ${next} theme`} title={`${next} theme`}>
+      {/* Keyed, so the new icon turns in (ui.css). */}
+      <svg key={theme} viewBox="0 0 16 16" aria-hidden>
+        {theme === "dark"
+          ? <><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1" /></>
+          : <path d="M13.5 9.6A5.5 5.5 0 1 1 6.4 2.5a4.5 4.5 0 0 0 7.1 7.1z" />}
+      </svg>
+    </button>
+  );
+}
+
 // ── the app ───────────────────────────────────────────────────────────────────────────────────
 /** StrictMode mounts effects twice in dev, and duckdb only wants booting once. */
 let booting: Promise<Db> | null = null;
 
 /** The one real wait in the product, said step by step rather than spun. `boot` names the first two. */
-const BOOT = ["starting the database", "reading 19 seasons", "getting the chips ready"];
+const BOOT = ["downloading the database", "reading 19 seasons", "getting the chips ready"];
 
 /** One of each view, so the empty state shows what the chips can hold. Ids as in cases.ts. */
 const EXAMPLES: { text: string; view: string; q: Query }[] = [
@@ -258,6 +296,8 @@ export function App() {
   const [broken, setBroken] = useState(url.bad);
   const [db, setDb] = useState<Db | null>(null);
   const [status, setStatus] = useState(BOOT[0]!);
+  /** How much of the database has arrived, 0 to 1. Real bytes, so the bar never runs ahead. */
+  const [loaded, setLoaded] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);
   const [data, setData] = useState<Options>({});
   /** Carries the query it answered: rows are read against that one, never the one being typed. */
@@ -286,7 +326,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    (booting ??= boot(setStatus))
+    (booting ??= boot(setStatus, setLoaded))
       .then(async (ready) => {
         setStatus(BOOT[2]!);
         setData(optionsFrom(await ready.query(OPTION_SQL)));
@@ -408,8 +448,16 @@ export function App() {
     <div className="page">
       <header className="sheet">
         <div className="col masthead">
-          <a className="brand" href="./"><span className="mark" aria-hidden />AskCric</a>
-          <span className="meta">IPL 2008–2026</span>
+          {/* A fresh question, not a reload: the database is already warm. A modified click still
+              opens a new tab, which is what the href is for. */}
+          <a className="brand" href="./" onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            set(EMPTY);
+            if (askBox.current) askBox.current.value = "";
+            askBox.current?.focus();
+          }}><span className="mark" aria-hidden />AskCric</a>
+          <span className="meta">IPL 2008–2026<ThemeToggle /></span>
         </div>
       </header>
 
@@ -553,6 +601,14 @@ export function App() {
                   })}
                 </ol>
               )}
+              {/* Outside the live list, so a screen reader hears the steps and not every percent. */}
+              {!failed && (
+                <div className="load" role="progressbar" aria-label="database downloaded"
+                     aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(loaded * 100)}>
+                  <span className="track"><i style={{ "--k": loaded } as CSSProperties} /></span>
+                  <span className="pct">{Math.round(loaded * 100)}%</span>
+                </div>
+              )}
               <p>
                 {pending ? "Your question runs the moment the data is in." :
                   "The first visit downloads about 9MB — the database and all 19 seasons — and then every answer is instant."}
@@ -599,160 +655,5 @@ export function App() {
       </footer>
     </div>
     </MotionConfig>
-  );
-}
-
-// ── the three views ───────────────────────────────────────────────────────────────────────────
-const figure = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
-
-/**
- * What the columns of one row are. The group's key is not a statistic: a person id says nothing
- * once `name` is beside it, and a season is the thing a row is about, not a figure to read.
- */
-const columnsOf = (rows: Row[], q: Query) => {
-  const keys = q.groupBy ? GROUP_BY[q.groupBy].column.split(", ") : [];
-  const all = Object.keys(rows[0]!);
-  const stats = all.filter((c) => !keys.includes(c) && c !== "name");
-  const idOnly = keys.length === 1 && all.includes("name");
-  return { keys, stats, shown: idOnly ? ["name", ...stats] : all };
-};
-const cell = (v: Row[string], isKey: boolean) =>
-  v === null ? "—" : typeof v === "number" && !isKey ? figure.format(v) : show(v);
-
-/**
- * Decision 11, and the whole of it: three `if`s on the shape of the result. The classifier never
- * gets a say, and there is no view field on the query object to disagree with the rows.
- */
-function Answer({ rows, q, means }: { rows: Row[]; q: Query; means: string }) {
-  if (!rows.length) return <p className="empty">No rows — every delivery was filtered out.</p>;
-  const view = rows.length === 1 ? "stat" : q.groupBy === "season" ? "chart" : "table";
-  return (
-    // Keyed by view, so a new kind of answer remounts and plays its entrance (ui.css) once.
-    <div key={view} className="answer">
-      <p className="count">{rows.length} {rows.length === 1 ? "row" : "rows"} · {means}</p>
-      {view === "stat" ? <StatLine row={rows[0]!} q={q} />
-        : view === "chart" ? <SeasonChart rows={rows} q={q} />
-        : <Ranked rows={rows} q={q} />}
-    </div>
-  );
-}
-
-/** One row: a player's record or a pooled figure. The ranked metric, or the first, leads. */
-function StatLine({ row, q }: { row: Row; q: Query }) {
-  const { keys, stats } = columnsOf([row], q);
-  const title = row.name ?? (keys.length ? keys.map((k) => show(row[k] ?? "—")).join(" · ") : null);
-  const lead = q.metric && stats.includes(q.metric) ? q.metric : stats[0];
-  return (
-    <section className="stat" aria-label="the answer">
-      {title != null && <h2>{show(title)}</h2>}
-      <dl>
-        {[lead!, ...stats.filter((c) => c !== lead)].map((c) => (
-          <div key={c} className={c === lead ? "lead" : ""}>
-            <dt>{words(c)}</dt>
-            <dd>{cell(row[c]!, false)}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  );
-}
-
-/** Anything else: leaderboards, comparisons, splits. A rank only when something is ranked. */
-function Ranked({ rows, q }: { rows: Row[]; q: Query }) {
-  const { keys, shown: all } = columnsOf(rows, q);
-  const ranked = q.metric && all.includes(q.metric) ? q.metric : null;
-  // What it is ranked by sits beside who is ranked, so a phone never scrolls to find it.
-  const who = all.filter((c) => keys.includes(c) || c === "name");
-  const shown = ranked ? [...who, ranked, ...all.filter((c) => !who.includes(c) && c !== ranked)] : all;
-  // Level on the metric is level in rank — 1, 2, 2, 4 — so a tie never reads as an order.
-  const rank = (i: number) => rows.findIndex((r) => r[ranked!] === rows[i]![ranked!]) + 1;
-  const head = (c: string) => (c === "name" ? words(q.groupBy === "team_innings" ? "team" : q.groupBy ?? c) : words(c));
-  const num = (c: string) => typeof rows[0]![c] === "number" && !keys.includes(c);
-  return (
-    <div className="scroll">
-      <table>
-        <thead>
-          <tr>
-            {ranked && <th className="num rank">#</th>}
-            {shown.map((c) => (
-              <th key={c} className={`${num(c) ? "num" : ""}${c === ranked ? " sorted" : ""}`}
-                  aria-sort={c === ranked ? ((q.dir ?? naturalDir(ranked as MetricId)) === "asc" ? "ascending" : "descending") : undefined}>
-                {head(c)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i}>
-              {ranked && <td className="num rank">{rank(i)}</td>}
-              {shown.map((c) => (
-                <td key={c} className={`${num(c) ? "num" : ""}${c === ranked ? " sorted" : ""}`}>{cell(r[c]!, keys.includes(c))}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-/** Round up to 1, 2 or 5 times a power of ten, so the axis reads 0 / 250 / 500 and not 0 / 243. */
-const niceStep = (max: number, ticks = 4) => {
-  const raw = max / ticks || 1;
-  const p = 10 ** Math.floor(Math.log10(raw));
-  return ([1, 2, 5, 10].find((m) => m * p >= raw) ?? 10) * p;
-};
-
-/**
- * Rows keyed by season: one series, so no legend — the caption names it. Plain HTML in a grid, so
- * the browser lays it out: one column per season, and a bar is that column's full height scaled
- * to its value. There is nothing to measure, so the bars cannot disagree with their labels — an
- * SVG drawn at a measured width once left them stranded at the old one. A season with no row is a
- * gap, not a zero. Bars grow in and morph between answers with a CSS transition (ui.css), which is
- * the feedback a spinner would otherwise give; the value on hover is CSS too.
- */
-function SeasonChart({ rows, q }: { rows: Row[]; q: Query }) {
-  const { stats } = columnsOf(rows, q);
-  const column = q.metric && stats.includes(q.metric) ? q.metric : stats[0]!;
-
-  const bySeason = new Map(rows.map((r) => [Number(r.season), r[column]]));
-  const years = [...bySeason.keys()];
-  const first = Math.min(...years), last = Math.max(...years);
-  const seasons = Array.from({ length: last - first + 1 }, (_, i) => first + i);
-  const value = (s: number) => { const v = bySeason.get(s); return typeof v === "number" ? v : null; };
-  const peak = Math.max(0, ...seasons.map(value).filter((v): v is number => v !== null));
-  const step = niceStep(peak);
-  const top = Math.max(step, Math.ceil(peak / step) * step);
-  const best = seasons.find((s) => value(s) === peak);
-  const pct = (v: number) => `${(v / top) * 100}%`;
-
-  return (
-    <figure className="chart">
-      <figcaption>{words(column)}, season by season</figcaption>
-      <div className="plot" role="img"
-           aria-label={`${words(column)} by season, ${first} to ${last}. Highest ${best}: ${figure.format(peak)}.`}>
-        {Array.from({ length: top / step + 1 }, (_, i) => i * step).map((t) => (
-          <span key={t} className="tick" style={{ bottom: pct(t) }}>{figure.format(t)}</span>
-        ))}
-        <ol className="bars">
-          {seasons.map((s) => {
-            const v = value(s);
-            return (
-              <li key={s} data-season={s} data-value={v ?? ""} className={s === best || s === last ? "said" : ""}>
-                {v !== null && <i className="bar" style={{ transform: `scaleY(${v / top})` }} />}
-                <b className="value" style={{ bottom: pct(v ?? 0) }}>{v === null ? "—" : figure.format(v)}</b>
-                <span className="year">{`'${String(s).slice(2)}`}</span>
-              </li>
-            );
-          })}
-        </ol>
-      </div>
-      {/* Tooltips enhance, never gate: every number is here without a pointer. */}
-      <details className="numbers">
-        <summary>the numbers</summary>
-        <Ranked rows={[...rows].sort((a, b) => Number(a.season) - Number(b.season))} q={{ ...q, metric: null }} />
-      </details>
-    </figure>
   );
 }

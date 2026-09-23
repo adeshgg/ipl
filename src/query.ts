@@ -90,6 +90,11 @@ interface MetricDef {
   asTeam?: string;
   /** true when a LOWER number is better — economy, averages. Sets the natural sort direction. */
   lowerBetter?: boolean;
+  /**
+   * A ratio or a maximum: it does not add up across rows. Nine seasons of strike rate are not a
+   * stack of anything, so a season chart draws a rate as a line and a total as bars.
+   */
+  rate?: true;
   /** Shown to the classifier as the option description, and to the user on the chip. */
   desc: string;
   /** Non-null only when no corpus question demands it. Printed by `pnpm corpus`. */
@@ -137,21 +142,21 @@ export const METRICS = {
   fours: { sql: "count(*) FILTER (runs_batter = 4)", grain: "deliveries", family: "batting", desc: "fours hit", why: "Batting display bundle only; no question sorts by it." },
   sixes: { sql: "count(*) FILTER (runs_batter = 6)", grain: "deliveries", family: "batting", desc: "sixes hit" },
   dismissals: { sql: OUT, grain: "deliveries", family: "batting", desc: "times out", why: "Batting display bundle only; no question sorts by it." },
-  average: { sql: ratio("sum(runs_batter)", OUT), grain: "deliveries", family: "batting", desc: "batting average — runs per dismissal, not per innings" },
-  strike_rate: { sql: ratio("sum(runs_batter)", FACED, 100), grain: "deliveries", family: "batting", desc: "runs per 100 balls faced" },
+  average: { sql: ratio("sum(runs_batter)", OUT), grain: "deliveries", family: "batting", rate: true, desc: "batting average — runs per dismissal, not per innings" },
+  strike_rate: { sql: ratio("sum(runs_batter)", FACED, 100), grain: "deliveries", family: "batting", rate: true, desc: "runs per 100 balls faced" },
   // ── bowling, ball grain ──
   wickets: { sql: WKTS, grain: "deliveries", family: "bowling", desc: "wickets credited to the bowler, excluding run-outs" },
   runs_conceded: { sql: CONCEDED, grain: "deliveries", family: "bowling", desc: "runs conceded, excluding byes and leg-byes" },
   balls_bowled: { sql: LEGAL, grain: "deliveries", family: "bowling", desc: "legal balls bowled" },
-  economy: { sql: ratio(CONCEDED, LEGAL, 6), grain: "deliveries", family: "bowling", lowerBetter: true, desc: "runs conceded per over" },
-  bowling_average: { sql: ratio(CONCEDED, WKTS), grain: "deliveries", family: "bowling", lowerBetter: true, desc: "runs conceded per wicket" },
+  economy: { sql: ratio(CONCEDED, LEGAL, 6), grain: "deliveries", family: "bowling", lowerBetter: true, rate: true, desc: "runs conceded per over" },
+  bowling_average: { sql: ratio(CONCEDED, WKTS), grain: "deliveries", family: "bowling", lowerBetter: true, rate: true, desc: "runs conceded per wicket" },
   // ── team, ball grain ──
   matches: { sql: PLAYED, grain: "deliveries", family: "team", desc: "matches played" },
-  win_pct: { sql: ratio(`${PLAYED} FILTER (winner = batting_team)`, PLAYED, 100), grain: "deliveries", family: "team", desc: "percentage of matches won" },
+  win_pct: { sql: ratio(`${PLAYED} FILTER (winner = batting_team)`, PLAYED, 100), grain: "deliveries", family: "team", rate: true, desc: "percentage of matches won" },
   // ── innings grain — the reason the third file exists ──
   hundreds: { sql: "count(*) FILTER (runs >= 100)", grain: "innings_player", family: "batting", desc: "innings of 100 or more", why: INNINGS_GRAIN },
   fifties: { sql: "count(*) FILTER (runs >= 50)", grain: "innings_player", family: "batting", desc: "innings of 50 or more", why: INNINGS_GRAIN },
-  highest_score: { sql: "max(runs)", grain: "innings_player", family: "batting", desc: "a batter's highest individual score in one innings", why: INNINGS_GRAIN },
+  highest_score: { sql: "max(runs)", grain: "innings_player", family: "batting", rate: true, desc: "a batter's highest individual score in one innings", why: INNINGS_GRAIN },
   innings: { sql: "count(*) FILTER (runs IS NOT NULL)", grain: "innings_player", family: "batting", desc: "innings played",
              why: "No question ranks by it, but the lexer emits 'innings' as a qualifier noun " +
                   "(\"minimum 20 innings\"), so a qualifier on innings needs somewhere to land." },

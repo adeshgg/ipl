@@ -10,18 +10,26 @@
  * spinner would otherwise go.
  */
 :root {
-  color-scheme: dark;
-  --bg: #0d0e10;
-  --panel: #131417;
-  --raised: #1a1b1f;
-  --line: #222328;
-  --line-strong: #3a3c43;
-  --ink: #ececee;
-  --dim: #8b8c93;
-  --faint: #5d5e66;
-  --accent: #8e95ff;
-  --accent-soft: rgb(142 149 255 / 0.14);
-  --warn: #e6b566;
+  /* Each colour is light-dark(paper, ink-dark): the system picks, unless the toggle has written
+     data-theme on <html> (index.html does it before first paint, so a reload never flashes). */
+  color-scheme: light dark;
+  --bg: light-dark(#fafaf8, #0d0e10);
+  --panel: light-dark(#ffffff, #131417);
+  --raised: light-dark(#f2f2ef, #1a1b1f);
+  --line: light-dark(#e4e3df, #222328);
+  --line-strong: light-dark(#c3c2bc, #3a3c43);
+  --ink: light-dark(#17181b, #ececee);
+  --dim: light-dark(#696a70, #8b8c93);
+  --faint: light-dark(#9e9fa4, #5d5e66);
+  --accent: light-dark(#4b52d6, #8e95ff);
+  --accent-soft: light-dark(rgb(75 82 214 / 0.1), rgb(142 149 255 / 0.14));
+  --warn: light-dark(#9a6200, #e6b566);
+  /* Series, in fixed order: identity, never rank. Validated as a set against --bg in both schemes
+     (dataviz validate_palette.js, all pairs, colour-blind ΔE ≥ 9); three is the cap, see views.tsx.
+     The light --s3 is under 3:1 on the paper, which is why every series sits beside its number. */
+  --s1: light-dark(#4b52d6, #7f86fb);
+  --s2: light-dark(#eb6834, #d95926);
+  --s3: light-dark(#1baf7a, #199e70);
 
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -31,23 +39,8 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --radius: 6px;
 }
-
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --bg: #fafaf8;
-    --panel: #ffffff;
-    --raised: #f2f2ef;
-    --line: #e4e3df;
-    --line-strong: #c3c2bc;
-    --ink: #17181b;
-    --dim: #696a70;
-    --faint: #9e9fa4;
-    --accent: #4b52d6;
-    --accent-soft: rgb(75 82 214 / 0.1);
-    --warn: #9a6200;
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 
@@ -143,7 +136,18 @@ body {
     radial-gradient(circle at -35% 50%, transparent 58%, var(--bg) 59% 66%, transparent 67%),
     var(--ink);
 }
-.meta { font: 0.8125rem var(--mono); color: var(--dim); letter-spacing: 0.04em; }
+.meta { display: flex; align-items: center; gap: 1rem; font: 0.8125rem var(--mono); color: var(--dim); letter-spacing: 0.04em; }
+
+/* The theme toggle: a sun on dark paper, a moon on light, turning a quarter as they swap. */
+.theme { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; border: 1px solid var(--line); color: var(--dim); }
+.theme svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.theme svg { animation: turn 300ms var(--ease-out); }
+@keyframes turn { from { rotate: -90deg; opacity: 0; } }
+@media (hover: hover) and (pointer: fine) {
+  .theme:hover { color: var(--ink); border-color: var(--line-strong); }
+}
+/* The whole page crossfades between themes (a view transition), briefly, and not at all when asked. */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 200ms; }
 
 /* ── type ──────────────────────────────────────────────────────────────────────────────────── */
 .eyebrow, .tag, .count, .chip-name, th, dt, figcaption, summary, .examples span {
@@ -353,6 +357,11 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .boot li.done { color: var(--dim); }
 .boot li.done::before { background: var(--accent); border-color: var(--accent); }
 .boot p { margin: 0; font-size: 0.875rem; max-width: 34rem; }
+/* Real bytes, so it moves only as fast as the download does; a transition smooths the steps. */
+.load { display: flex; align-items: center; gap: 1rem; max-width: 34rem; margin: 0 0 1.25rem; }
+.load .track { flex: 1; height: 2px; background: var(--line); overflow: hidden; }
+.load i { display: block; height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(var(--k)); transition: transform 200ms linear; }
+.load .pct { width: 2.5rem; text-align: right; font: 0.75rem var(--mono); color: var(--dim); font-variant-numeric: tabular-nums; }
 
 .empty > p { margin: 0 0 1.5rem; color: var(--dim); max-width: 40rem; }
 
@@ -424,6 +433,7 @@ button:active:not(:disabled) { transform: scale(0.97); }
   background: var(--accent);
   border-radius: 2px 2px 0 0;
   transform-origin: bottom;
+  transform: scaleY(var(--k));
   transition: transform 320ms var(--ease-out), opacity 150ms ease;
 }
 @starting-style { .bar { transform: scaleY(0); } }
@@ -449,7 +459,88 @@ button:active:not(:disabled) { transform: scale(0.97); }
   .bars:hover li.said:not(:hover) .value { opacity: 0; }
   .bars li:hover .year { visibility: visible; color: var(--ink); }
 }
+/* A rate is a line: an SVG stretched over the same grid, wiped in left to right once per answer,
+   then HTML dots. A clip, not a dash offset, because a non-scaling stroke dashes in screen space. */
+.line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.line path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.line { animation: reveal 700ms var(--ease-out) both; }
+@keyframes pop { from { opacity: 0; scale: 0.4; } }
+.dot {
+  position: absolute;
+  left: 50%;
+  width: 0.5rem;
+  height: 0.5rem;
+  translate: -50% 50%;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg);
+  transition: bottom 320ms var(--ease-out), scale 150ms ease;
+  animation: pop 200ms 450ms var(--ease-out) both;
+}
+.is-line .value { translate: -50% -0.75rem; }
+@media (hover: hover) and (pointer: fine) {
+  .bars li:hover .dot { scale: 1.5; }
+}
 .numbers { margin-top: 3rem; }
+
+/* ── where the runs came from: one stacked bar, a 2px gap between its parts ───────────────── */
+[data-s="0"] { --c: var(--s1); }
+[data-s="1"] { --c: var(--s2); }
+[data-s="2"] { --c: var(--s3); }
+
+.sources { margin: 2.5rem 0 0; }
+.sources figcaption { margin-bottom: 1rem; }
+.stack { display: flex; gap: 2px; height: 0.75rem; animation: reveal 600ms var(--ease-out) both; }
+.stack i { min-width: 2px; background: var(--c); }
+.stack i:first-child { border-radius: 4px 0 0 4px; }
+.stack i:last-child { border-radius: 0 4px 4px 0; }
+@keyframes reveal { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+.legend { display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; margin: 1rem 0 0; padding: 0; list-style: none; font-size: 0.9375rem; color: var(--dim); }
+.legend li { display: flex; align-items: baseline; gap: 0.5rem; }
+.legend li::before { content: ""; align-self: center; width: 0.625rem; height: 0.625rem; border-radius: 2px; background: var(--c); }
+.legend b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.legend span { font: 0.8125rem var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; }
+
+/* ── the comparison: a radar and the numbers beside it ────────────────────────────────────── */
+.compare { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2.5rem; align-items: center; }
+.compare:not(:has(.radar)) { grid-template-columns: minmax(0, 44rem); }
+.radar { width: 100%; max-width: 30rem; height: auto; justify-self: center; overflow: visible; }
+.radar .ring, .radar .spoke { fill: none; stroke: var(--line); stroke-width: 1; }
+.radar .ring:last-of-type { stroke: var(--line-strong); }
+.radar text { fill: var(--dim); font: 10.5px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.series { transition: opacity 150ms ease; }
+.series path { fill: var(--c); fill-opacity: 0.08; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; }
+.series circle { fill: var(--c); stroke: var(--bg); stroke-width: 1.5; }
+
+.versus th[data-s] { color: var(--ink); text-transform: none; letter-spacing: 0; font: 600 0.9375rem var(--sans); white-space: nowrap; }
+.swatch { display: inline-block; width: 0.625rem; height: 0.625rem; margin-right: 0.5rem; border-radius: 2px; background: var(--c); }
+.versus tbody th { font-size: 0.6875rem; }
+.versus .better { display: block; margin-top: 0.125rem; color: var(--faint); letter-spacing: 0.06em; text-transform: none; font-size: 0.6875rem; }
+.versus td { min-width: 6.5rem; font-size: 1.0625rem; font-weight: 500; }
+.versus .meter { display: block; width: 100%; margin-top: 0.4375rem; }
+.versus tr.sorted th { color: var(--ink); }
+.versus td, .versus th[data-s] { transition: opacity 150ms ease; }
+
+/* Hovering a series — its shape, its column or its name — lifts it everywhere and quiets the rest. */
+@media (hover: hover) and (pointer: fine) {
+  .compare:has([data-s="0"]:hover) [data-s]:not([data-s="0"]),
+  .compare:has([data-s="1"]:hover) [data-s]:not([data-s="1"]),
+  .compare:has([data-s="2"]:hover) [data-s]:not([data-s="2"]) { opacity: 0.3; }
+  .versus tbody tr:hover td { background: none; }
+}
+@media (max-width: 48rem) {
+  .compare { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+  .radar { max-width: 26rem; }
+}
+@media (max-width: 40rem) {
+  .radar text { font-size: 13px; letter-spacing: 0.04em; }
+  .versus th, .versus td { padding-inline: 0.5rem; }
+  .versus th:first-child { padding-left: 0; }
+  .versus td { min-width: 0; font-size: 0.9375rem; }
+  .versus th { white-space: normal; letter-spacing: 0.06em; }
+  .versus th[data-s] { font-size: 0.8125rem; white-space: normal; }
+  .versus .swatch { margin-right: 0.3125rem; }
+}
 
 summary { cursor: pointer; width: fit-content; }
 summary:hover { color: var(--ink); }
@@ -460,11 +551,25 @@ table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
 th, td { padding: 0.75rem 0.875rem; text-align: left; border-bottom: 1px solid var(--line); }
 th { font-size: 0.6875rem; font-weight: 400; white-space: nowrap; }
 td { transition: background-color 150ms ease; }
+/* A name wraps only when it must: a leaderboard reads down its names. */
+tbody td:not(.num) { white-space: nowrap; }
 /* Ranked numbers change every keystroke; tabular figures keep the columns from shifting. */
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .rank { width: 3rem; color: var(--faint); font-family: var(--mono); font-size: 0.8125rem; }
 th.sorted { color: var(--ink); }
 td.sorted { color: var(--accent); font-weight: 500; }
+
+/* The ranked column as bars from zero against the leader, in a track of its own at the cell's left
+   so the numbers stay right-aligned and every bar starts at the same x. */
+.meter { display: inline-block; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--c, var(--accent)); border-radius: 2px; transform-origin: left; transform: scaleX(var(--k)); transition: transform 320ms var(--ease-out); }
+@starting-style { .meter i { transform: scaleX(0); } }
+table:not(.versus) .sorted { position: relative; padding-left: 7.5rem; }
+table:not(.versus) td .meter { position: absolute; left: 0.875rem; top: 50%; translate: 0 -50%; width: 5.5rem; }
+@media (max-width: 40rem) {
+  table:not(.versus) .sorted { padding-left: 4.5rem; }
+  table:not(.versus) td .meter { width: 3rem; }
+}
 .numbers .scroll { margin-top: 1rem; }
 
 .sql { margin-top: 3rem; }
@@ -499,4 +604,5 @@ a { color: var(--accent); text-underline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   button:active:not(:disabled) { transform: none; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }

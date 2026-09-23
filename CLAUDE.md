@@ -6,15 +6,18 @@ pages.
 **Status: all six build-order steps done** (1–3 on 2026-09-20, 4–6 on 2026-09-23). The ETL and
 the three Parquet files exist and reconcile, the query object in `src/query.ts` is derived from
 the re-labelled corpus, the chips answer questions with no model, the text box fills the same
-object through `src/classify.ts`, the answer is one of three views, and decision 19's motion,
+object through `src/classify.ts`, the answer is one of four views, and decision 19's motion,
 first-load, keyboard, empty-state and offer-chip work is in. *What steps 5 and 6 built* in NOTES.md
 has the detail. **Next: stop and use it** — NOTES.md's build order says so.
 
-**The three views are three `if`s** in `Answer` in `src/app.tsx` (decision 11): one row is a stat
-line, rows keyed by `season` are a chart, anything else is the ranked table. They branch on the
-rows and the query that produced them, never on the classifier; don't add a view field to the
-query object. The chart is HTML in a CSS grid with no library and nothing measured in JS: an SVG
-drawn at a measured width once put bars over the wrong seasons.
+**The four views are four `if`s** in `Answer` in `src/views.tsx` (decision 11): one row is a stat
+line, rows keyed by `season` are a chart (bars for a total, a line for a `rate` metric), two or
+three rows with no top-N are a comparison (radar plus the numbers side by side), anything else is
+the ranked table. They branch on the rows and the query that produced them, never on the
+classifier; don't add a view field to the query object. Nothing is measured in JS: bars are CSS
+scales in a grid and the two SVGs use a fixed viewBox, because an SVG drawn at a measured width
+once put bars over the wrong seasons. Series colours follow the entity, never its rank, and stop
+at three (validated for colour-blind separation).
 
 **The text box stays out of the way.** `src/classify.ts` is imported once by `app.tsx` and only
 ever calls `set()`, the same door a chip uses. Keep it deletable. Its check is `pnpm eval`, which
@@ -74,7 +77,7 @@ number that is subtly wrong is the failure mode this whole design exists to prev
 - **Three grains, and only three.** Ball, player-innings, match. The list is closed — and step 2's
   re-labelling held it closed, so don't re-open it without a question that needs a fourth.
 - **A model in exactly one place** — the text box. Delete it and the app must still work.
-- **The classifier never picks the UI.** Result shape does, via three `if`s.
+- **The classifier never picks the UI.** Result shape does, via four `if`s.
 - **No partnerships, streaks, milestones, accounts, or saved queries.** Not yet, on purpose.
 - **No planning for generalisation** to databases that change.
 
@@ -101,7 +104,7 @@ Step 1 added `src/etl.ts`, `src/bench.ts` and `spike.html`. Step 2 added `src/qu
 object and the whole vocabulary) and `src/corpus.ts` (the check). Step 3 added `src/sql.ts` (the
 compiler), `src/sqlcheck.ts` (its check), and the app itself — `index.html`, `src/main.tsx`,
 `src/app.tsx`, `src/db.ts`, `src/ui.css`. Step 4 added `src/classify.ts` (the text box) and `src/eval.ts` (its
-check).
+check). The charts pass split the views out into `src/views.tsx`.
 
 `src/contract.ts`, `src/questions.ts`, `src/tracks.ts`, `src/eval.ts`, `src/score.ts` and
 `results/` were deleted in step 2 — all six encoded the dead 27-field shape. `src/eval.ts` is the
@@ -115,7 +118,7 @@ pnpm etl          # JSON + CSV -> public/data/*.parquet. Its 17 asserts are the 
 pnpm corpus       # the 63 cases: valid, every field demanded or justified, and the lexer reads each as labelled
 pnpm sql          # the same 63, compiled to SQL and run against the Parquet
 pnpm eval         # the 63 through the classifier, for real: accuracy and calibration (needs network)
-pnpm smoke        # the built app in headless Chrome: one check per view, typed or clicked, same number as Node
+pnpm smoke        # the built app in headless Chrome: a check per view, typed or clicked, same number as Node
 pnpm bench        # the same wasm the browser runs, timed, in Node
 pnpm dev          # the app, at /. /spike.html is still step 1's measurement page
 pnpm build        # dist/ — the entire deployment, static files only

@@ -63,7 +63,7 @@ const typeAndAsk = async (text: string) => {
   await page.keyboard.press("Enter");
 };
 
-// ── the three views, one each: chosen by the rows, never by the classifier ───────────────────
+// ── the four views, one each: chosen by the rows, never by the classifier ───────────────────
 // One row -> a stat line. The same question `pnpm sql` runs, all the way through the browser.
 await page.goto(base + link({ filters: { batter: [KOHLI], bowler_arm: "left", bowler_kind: "pace" } }));
 const kohli = await statLine();
@@ -85,6 +85,24 @@ const tallest = await page.$$eval(".chart .bar", (bs) => bs
   .map((b) => ({ season: b.closest("li")!.dataset.season, h: b.getBoundingClientRect().height }))
   .sort((a, b) => b.h - a.h)[0]!.season);
 check("the tallest bar stands over its season", tallest === "2016", `tallest bar is over ${tallest}`);
+
+// A rate by season is a line, not bars: nineteen dots, and no bar anywhere.
+await page.goto(base + link({ filters: { batter: [KOHLI] }, groupBy: "season", metric: "strike_rate" }));
+await wait(".chart.is-line .dot");
+const line = await page.$$eval(".chart .dot", (ds) => ds.length);
+const sr2016 = await page.$eval('.chart [data-season="2016"]', (g) => g.getAttribute("data-value"));
+check("a rate by season is a line", line === 19 && sr2016 === "152.03" && !(await page.$(".chart .bar")),
+  `${line} dots, 2016 = ${sr2016}, expected 19 and 152.03`);
+
+// Two named rows, no top-N -> the comparison: a radar and the numbers, in the order they were named.
+await page.goto(base + link({ filters: { batter: [KOHLI, ROHIT] }, groupBy: "batter", metric: "strike_rate" }));
+await wait(".compare .radar .series");
+const names = await page.$$eval(".versus thead th[data-s]", (hs) => hs.map((h) => h.textContent));
+const runs = await page.$$eval(".versus tbody tr", (rs) => [...rs.find((r) => r.querySelector("th")!.textContent === "runs")!
+  .querySelectorAll("td")].map((d) => d.textContent!.replace(/,/g, "")));
+check("two named rows are a comparison, in the order they were named",
+  (await page.$$(".radar .series")).length === 2 && names.join() === "V Kohli,RG Sharma" && runs.join() === "9336,7329",
+  `${names.join(" / ")}, runs ${runs.join(" / ")}`);
 
 // Anything else -> the ranked table. Level on 38 sixes, Klaasen and Kohli break by name.
 await page.goto(base + link({ filters: { season: [2024] }, groupBy: "batter", metric: "sixes", limit: 10 }));
@@ -126,6 +144,24 @@ await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()
 await page.keyboard.press("/");
 check('"/" reaches the text box', await page.evaluate(() => document.activeElement?.getAttribute("name") === "q"));
 
+// ── the logo starts over without a reload, and the theme sticks ──────────────────────────────
+// A reload repainted the page white before the stylesheet landed; the logo no longer reloads.
+await page.goto(base + link({ filters: { batter: [KOHLI] } }));
+await wait(".stat");
+await page.evaluate(() => { (window as unknown as { alive: boolean }).alive = true; });
+await page.click(".brand");
+await wait(".empty");
+check("the logo clears the question without reloading",
+  await page.evaluate(() => (window as unknown as { alive?: boolean }).alive === true && location.hash === ""));
+const before = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+await page.click(".theme");
+await page.waitForFunction((b) => getComputedStyle(document.body).backgroundColor !== b, { timeout: 5_000 }, before).catch(() => {});
+await page.reload();
+await wait(".builder");
+check("the theme toggle flips the page and survives a reload",
+  await page.evaluate((b) => getComputedStyle(document.body).backgroundColor !== b && localStorage.getItem("theme") !== null, before));
+await page.evaluate(() => localStorage.removeItem("theme"));
+
 // ── the search a person actually types ───────────────────────────────────────────────────────
 // Somebody else's chip, because a batter already chosen is correctly not offered again.
 await page.goto(base + link({ filters: { batter: [ROHIT] } }));
@@ -140,10 +176,10 @@ await wait(".hint button");
 check("a pooled chip admits it", (await page.$eval(".hint", (e) => e.textContent!)).includes("added together"));
 const pooledFirst = Boolean(await page.$(".stat"));
 await page.click(".hint button");
-await page.waitForFunction(() => document.querySelectorAll(".answer tbody tr").length === 2, { timeout: 30_000 })
+await page.waitForFunction(() => document.querySelectorAll(".versus thead th[data-s]").length === 2, { timeout: 30_000 })
   .catch(() => {});
-const after = await page.$$eval(".answer tbody tr", (r) => r.length);
-check("splitting turns one stat line into a row each", pooledFirst && after === 2, `stat line ${pooledFirst}, then ${after} rows`);
+const after = await page.$$eval(".versus thead th[data-s]", (r) => r.length);
+check("splitting turns one stat line into a side-by-side", pooledFirst && after === 2, `stat line ${pooledFirst}, then ${after} series`);
 
 check("no console errors", errors.length === 0, errors.join(" | "));
 
