@@ -2,17 +2,16 @@
  * The deterministic layer — everything the classifier should NEVER see.
  *
  * Two jobs, both pure and free:
- *   1. MASK entities. 964 IPL players exceed any choice-option limit, and a gazetteer + fuzzy match
- *      over a small static universe already beats an LLM at this (askcric `src/resolver.ts`). Masking
- *      also makes the classifier's job strictly easier: it never needs to know who Bumrah is, only
- *      that a <PLAYER> sits on the bowling side of an opponent cue.
+ *   1. MASK entities. 804 IPL players exceed any choice-option limit, and a gazetteer over a small
+ *      static universe already beats a model at this. Masking also makes the classifier's job
+ *      strictly easier: it never needs to know who Bumrah is, only that a <PLAYER> sits on the
+ *      bowling side of an opponent cue.
  *   2. EXTRACT numerics. Seasons, over windows, batting positions, qualifier floors and top-N are
- *      regex work. In askcric these live in `src/normalize.ts` as repair passes over LLM output;
- *      here they are promoted to the primary extractor.
+ *      regex work, promoted here to the primary extractor.
  *
- * SPIKE SCOPE: the gazetteer below is a hand-written list of ~70 well-known IPL players, NOT the
- * 964-name index built from the database. It is deliberately not derived from the corpus answers.
- * A miss is non-fatal — the name simply stays unmasked.
+ * The player gazetteer is the data itself (`People`, read out of the Parquet), not a list typed in
+ * here: a name missing from it does not fail, it vanishes, and "Suryakumar Yadav against spin"
+ * quietly becomes every batter against spin. Its check is the lexer half of `pnpm corpus`.
  */
 import type { MetricFamily, MetricId, Phase } from "./query";
 
@@ -20,49 +19,86 @@ import type { MetricFamily, MetricId, Phase } from "./query";
 export const LATEST_SEASON = 2026;
 export const EARLIEST_SEASON = 2008;
 
-const PLAYERS = [
-  "Virat Kohli", "Rohit Sharma", "MS Dhoni", "AB de Villiers", "David Warner", "Chris Gayle",
-  "Suresh Raina", "Ambati Rayudu", "Andre Russell", "Glenn Maxwell", "Jasprit Bumrah",
-  "Yuzvendra Chahal", "Rashid Khan", "Mitchell Starc", "Ravichandran Ashwin", "Ravindra Jadeja",
-  "KL Rahul", "Shikhar Dhawan", "Rishabh Pant", "Hardik Pandya", "Krunal Pandya", "Bhuvneshwar Kumar",
-  "Sunil Narine", "Dwayne Bravo", "Kieron Pollard", "Shane Watson", "Gautam Gambhir", "Robin Uthappa",
-  "Piyush Chawla", "Amit Mishra", "Lasith Malinga", "Harbhajan Singh", "Sanju Samson", "Shreyas Iyer",
-  "Faf du Plessis", "Quinton de Kock", "Jos Buttler", "Jonny Bairstow", "Kane Williamson",
-  "Trent Boult", "Kagiso Rabada", "Pat Cummins", "Mohammed Shami", "Mohammed Siraj", "Deepak Chahar",
-  "Axar Patel", "Washington Sundar", "Kuldeep Yadav", "Varun Chakravarthy", "Rahul Tewatia",
-  "Shubman Gill", "Ishan Kishan", "Prithvi Shaw", "Ruturaj Gaikwad", "Devdutt Padikkal",
-  "Nicholas Pooran", "Marcus Stoinis", "Liam Livingstone", "Sam Curran", "Ben Stokes",
-  "Yusuf Pathan", "Irfan Pathan", "Virender Sehwag", "Sachin Tendulkar", "Rahul Dravid",
-  "Adam Gilchrist", "Brendon McCullum", "Shaun Marsh", "Michael Hussey", "Murali Vijay",
-  "Manish Pandey", "Dinesh Karthik", "Wriddhiman Saha", "Umesh Yadav", "Jaydev Unadkat",
-];
+/**
+ * Every name a player goes by in the data — the Wikipedia title and the Cricsheet scorecard name —
+ * to their person id, or to null when two people share it. Null is never guessed at.
+ */
+export type People = Record<string, string | null>;
 
-/** Surname-or-shortform → the full name it stands for. Mirrors what the real alias index does. */
+/** What people call someone that the data cannot know. Each must resolve to a name in `People`. */
 const SHORT_FORMS: Record<string, string> = {
-  kohli: "Virat Kohli", rohit: "Rohit Sharma", dhoni: "MS Dhoni", warner: "David Warner",
-  gayle: "Chris Gayle", raina: "Suresh Raina", rayudu: "Ambati Rayudu", russell: "Andre Russell",
-  maxwell: "Glenn Maxwell", bumrah: "Jasprit Bumrah", chahal: "Yuzvendra Chahal", rashid: "Rashid Khan",
-  starc: "Mitchell Starc", ashwin: "Ravichandran Ashwin", jadeja: "Ravindra Jadeja", pant: "Rishabh Pant",
-  dhawan: "Shikhar Dhawan", narine: "Sunil Narine", pollard: "Kieron Pollard", malinga: "Lasith Malinga",
-  samson: "Sanju Samson", buttler: "Jos Buttler", boult: "Trent Boult", rabada: "Kagiso Rabada",
-  cummins: "Pat Cummins", shami: "Mohammed Shami", siraj: "Mohammed Siraj", gill: "Shubman Gill",
-  sehwag: "Virender Sehwag", tendulkar: "Sachin Tendulkar", gilchrist: "Adam Gilchrist",
+  kohli: "Virat Kohli", virat: "Virat Kohli", rohit: "Rohit Sharma", dhoni: "MS Dhoni",
+  warner: "David Warner", gayle: "Chris Gayle", raina: "Suresh Raina", rayudu: "Ambati Rayudu",
+  russell: "Andre Russell", maxwell: "Glenn Maxwell", bumrah: "Jasprit Bumrah",
+  chahal: "Yuzvendra Chahal", rashid: "Rashid Khan", starc: "Mitchell Starc",
+  ashwin: "Ravichandran Ashwin", jadeja: "Ravindra Jadeja", pant: "Rishabh Pant",
+  dhawan: "Shikhar Dhawan", narine: "Sunil Narine", pollard: "Kieron Pollard",
+  malinga: "Lasith Malinga", samson: "Sanju Samson", buttler: "Jos Buttler", boult: "Trent Boult",
+  rabada: "Kagiso Rabada", cummins: "Pat Cummins", shami: "Mohammed Shami", siraj: "Mohammed Siraj",
+  gill: "Shubman Gill", sehwag: "Virender Sehwag", tendulkar: "Sachin Tendulkar",
+  gilchrist: "Adam Gilchrist",
 };
 
+/**
+ * A first name or surname that only one player has is enough on its own — "Jaiswal", "Klaasen" —
+ * unless it is also a word a question might use. Unique IPL surnames include More, Head, Deep,
+ * White and Hope, and "more than 500 balls" must not be about Kiran More. The full name still works.
+ */
+const NOT_A_NAME = new Set([
+  "auk", "baby", "basil", "blessing", "bond", "brook", "butt", "cutting", "deep", "dole", "dunk",
+  "harsh", "head", "hinge", "holder", "hope", "junior", "lad", "little", "love", "more", "pat",
+  "price", "prince", "ray", "rob", "root", "rusty", "salt", "tare", "wade", "white",
+]);
+
+/** Needle (lower-cased) -> the player it names. Built once per `People`. */
+const gazetteers = new WeakMap<People, Map<string, { canonical: string; id: string }>>();
+function gazetteer(people: People) {
+  const hit = gazetteers.get(people);
+  if (hit) return hit;
+  // The longest name a person goes by is the one to show: "Virat Kohli" over "V Kohli".
+  const canonical = new Map<string, string>();
+  for (const [name, id] of Object.entries(people))
+    if (id && name.length > (canonical.get(id)?.length ?? 0)) canonical.set(id, name);
+  const out = new Map<string, { canonical: string; id: string }>();
+  for (const [name, id] of Object.entries(people))
+    if (id) out.set(name.toLowerCase(), { canonical: canonical.get(id)!, id });
+  for (const [short, name] of Object.entries(SHORT_FORMS)) {
+    const id = people[name];
+    if (id && !out.has(short)) out.set(short, { canonical: canonical.get(id)!, id });
+  }
+  // A shared name makes its own words shared too: "Harmeet" must not pick one of the two.
+  const owners = new Map<string, Set<string | null>>();
+  for (const [name, id] of Object.entries(people)) {
+    const t = name.toLowerCase().split(" ");
+    for (const w of new Set([t[0]!, t.at(-1)!]))
+      if (w.length >= 3 && !NOT_A_NAME.has(w)) (owners.get(w) ?? owners.set(w, new Set()).get(w)!).add(id);
+  }
+  for (const [w, ids] of owners) {
+    const [id] = ids;
+    if (id && ids.size === 1 && !out.has(w)) out.set(w, { canonical: canonical.get(id)!, id });
+  }
+  gazetteers.set(people, out);
+  return out;
+}
+
+/** All 15 franchises, their old names, and what people call them. Value = the canonical name. */
 const FRANCHISES: Record<string, string> = {
   csk: "Chennai Super Kings", mi: "Mumbai Indians", rcb: "Royal Challengers Bengaluru",
   kkr: "Kolkata Knight Riders", srh: "Sunrisers Hyderabad", dc: "Delhi Capitals",
   rr: "Rajasthan Royals", pbks: "Punjab Kings", gt: "Gujarat Titans", lsg: "Lucknow Super Giants",
-  "chennai super kings": "Chennai Super Kings", "mumbai indians": "Mumbai Indians",
-  "royal challengers bengaluru": "Royal Challengers Bengaluru",
+  kxip: "Punjab Kings", "kings xi punjab": "Punjab Kings", "delhi daredevils": "Delhi Capitals",
   "royal challengers bangalore": "Royal Challengers Bengaluru",
-  "kolkata knight riders": "Kolkata Knight Riders", "sunrisers hyderabad": "Sunrisers Hyderabad",
-  "delhi capitals": "Delhi Capitals", "rajasthan royals": "Rajasthan Royals",
-  "punjab kings": "Punjab Kings", "gujarat titans": "Gujarat Titans",
-  "lucknow super giants": "Lucknow Super Giants",
+  "rising pune supergiants": "Rising Pune Supergiant",
+  ...Object.fromEntries([
+    "Chennai Super Kings", "Deccan Chargers", "Delhi Capitals", "Gujarat Lions", "Gujarat Titans",
+    "Kochi Tuskers Kerala", "Kolkata Knight Riders", "Lucknow Super Giants", "Mumbai Indians",
+    "Pune Warriors", "Punjab Kings", "Rajasthan Royals", "Rising Pune Supergiant",
+    "Royal Challengers Bengaluru", "Sunrisers Hyderabad",
+  ].map((t) => [t.toLowerCase(), t])),
 };
 
-export interface Mention { text: string; canonical: string; kind: "player" | "franchise"; placeholder: string }
+/** `id` is what the filter holds: a person id, or a franchise's canonical name. */
+export interface Mention { text: string; canonical: string; id: string; kind: "player" | "franchise"; placeholder: string }
 export interface Masked { masked: string; mentions: Mention[] }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -74,15 +110,14 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * Rayudu" has to yield <PLAYER_1>=Raina. Longest needle wins an overlap, so "Rohit Sharma" beats
  * the bare "rohit" short form.
  */
-export function maskEntities(question: string): Masked {
-  const needles: { pattern: string; canonical: string; kind: Mention["kind"] }[] = [
-    ...PLAYERS.map((p) => ({ pattern: p, canonical: p, kind: "player" as const })),
-    ...Object.entries(SHORT_FORMS).map(([k, v]) => ({ pattern: k, canonical: v, kind: "player" as const })),
-    ...Object.entries(FRANCHISES).map(([k, v]) => ({ pattern: k, canonical: v, kind: "franchise" as const })),
+export function maskEntities(question: string, people: People): Masked {
+  const needles: { pattern: string; canonical: string; id: string; kind: Mention["kind"] }[] = [
+    ...[...gazetteer(people)].map(([k, v]) => ({ pattern: k, ...v, kind: "player" as const })),
+    ...Object.entries(FRANCHISES).map(([k, v]) => ({ pattern: k, canonical: v, id: v, kind: "franchise" as const })),
   ].sort((a, b) => b.pattern.length - a.pattern.length);
 
   // pass 1 — find every match, keeping the longest at each overlapping span
-  type Hit = { start: number; end: number; text: string; canonical: string; kind: Mention["kind"] };
+  type Hit = { start: number; end: number; text: string; canonical: string; id: string; kind: Mention["kind"] };
   const hits: Hit[] = [];
   const overlaps = (a: Hit, b: Hit) => a.start < b.end && b.start < a.end;
 
@@ -91,9 +126,9 @@ export function maskEntities(question: string): Masked {
     for (const m of question.matchAll(re)) {
       const hit: Hit = {
         start: m.index, end: m.index + m[0].length, text: m[0],
-        canonical: n.canonical, kind: n.kind,
+        canonical: n.canonical, id: n.id, kind: n.kind,
       };
-      if (hits.some((h) => overlaps(h, hit) || h.canonical === hit.canonical)) continue;
+      if (hits.some((h) => overlaps(h, hit) || h.id === hit.id)) continue;
       hits.push(hit);
     }
   }
@@ -102,7 +137,7 @@ export function maskEntities(question: string): Masked {
   hits.sort((a, b) => a.start - b.start);
   const counters = { player: 0, franchise: 0 };
   const mentions: Mention[] = hits.map((h) => ({
-    text: h.text, canonical: h.canonical, kind: h.kind,
+    text: h.text, canonical: h.canonical, id: h.id, kind: h.kind,
     placeholder: h.kind === "player" ? `<PLAYER_${++counters.player}>` : `<TEAM_${++counters.franchise}>`,
   }));
 
@@ -147,9 +182,11 @@ export function extractSeasons(q: string): number[] | null {
 /** Phrases that name a PHASE rather than a literal over window. Checked before `extractOverRange`. */
 export function extractPhase(q: string): Phase | null {
   const l = q.toLowerCase();
-  if (/\bpowerplay\b|\bfirst\s+(six|6)\s+overs\b|\bfirst\s+6\b/.test(l)) return "powerplay";
-  if (/\bdeath\s+overs?\b|\bat\s+the\s+death\b|\blast\s+(five|5)\s+overs\b|\bfinal\s+(five|5)\s+overs\b/.test(l)) return "death";
-  if (/\bmiddle\s+overs?\b/.test(l)) return "middle";
+  if (/\bpower[\s-]?play\b|\bpp\b|\bfirst\s+(six|6)\s+overs\b|\bfirst\s+6\b/.test(l)) return "powerplay";
+  // Bare "death": nothing else in a cricket question is called that, and "at death" was reported
+  // coming back as all 20 overs. "middle" alone is not a phase — "middle order" is a position.
+  if (/\bdeath\b|\bslog\s+overs\b|\b(last|final)\s+(five|5)\s+overs\b/.test(l)) return "death";
+  if (/\bmiddle\s+(overs?|phase)\b/.test(l)) return "middle";
   return null;
 }
 
@@ -233,8 +270,8 @@ export interface LexResult {
   limit: number;
 }
 
-export function lex(question: string): LexResult {
-  const { masked, mentions } = maskEntities(question);
+export function lex(question: string, people: People): LexResult {
+  const { masked, mentions } = maskEntities(question, people);
   return {
     masked, mentions,
     seasons: extractSeasons(question),

@@ -124,14 +124,14 @@ for (const file of files) {
         for (const n of [d.batter, d.non_striker]) if (!order.includes(n)) order.push(n);
         const w = d.wickets?.[0] ?? null; // measured: no ball in the dataset has two wickets
         const x = d.extras ?? {};
-        emit(ballsFile, {
+        const ball = {
           match_id: id, season, date, venue: ground, stage, is_super_over: isSuper, winner,
           innings: i + 1, batting_team: batting, bowling_team: bowling,
           over: o.over, ball: bi + 1,
           phase: isSuper ? null
                : pp.some(([f, t]) => o.over >= f && o.over <= t) ? "powerplay"
                : o.over >= scheduled - 4 ? "death" : "middle",
-          is_legal: !x.wides && !x.noballs,
+          is_ball: true, is_legal: !x.wides && !x.noballs,
           batter: people[d.batter] ?? null, batter_name: d.batter,
           position: order.indexOf(d.batter) + 1,
           bowler: people[d.bowler] ?? null, bowler_name: d.bowler,
@@ -143,7 +143,22 @@ for (const file of files) {
           // ponytail: 532 wickets list two fielders; we keep the first. Widen to a LIST
           // column the day someone asks "most catches" and wants the assist counted.
           fielder: w?.fielders?.[0]?.name ? people[w.fielders[0].name] ?? null : null,
-        });
+        };
+        emit(ballsFile, ball);
+        // A non-striker who is run out is dismissed on a ball they did not face, so the row above
+        // belongs to the striker and the dismissal to nobody's average — 569 of them outside super
+        // overs. This row is the same ball seen from the dismissed batter's end: their id and
+        // position, that ball's bowler, over and phase, and nothing a count of balls, runs or
+        // wickets could pick up. `is_ball` keeps it out of balls faced. CONTEXT.md, Ball grain.
+        if (w && w.player_out !== d.batter) {
+          if (!order.includes(w.player_out)) order.push(w.player_out);
+          emit(ballsFile, {
+            ...ball, is_ball: false, is_legal: false, is_wicket: false,
+            batter: people[w.player_out] ?? null, batter_name: w.player_out,
+            position: order.indexOf(w.player_out) + 1,
+            runs_batter: 0, wides: 0, noballs: 0, byes: 0, legbyes: 0, penalty: 0, runs_total: 0,
+          });
+        }
       });
     }
   });
@@ -176,7 +191,7 @@ await run(`CREATE TABLE enr AS SELECT person_id, batting_hand, bowling_arm, bowl
 // Every ball carries both players' attributes already flattened on. No JOIN at query time.
 await run(`CREATE TABLE deliveries AS SELECT
     d.match_id, d.season, d.date::DATE AS date, d.venue, d.stage, d.is_super_over, d.winner,
-    d.innings, d.batting_team, d.bowling_team, d.over, d.ball, d.phase, d.is_legal,
+    d.innings, d.batting_team, d.bowling_team, d.over, d.ball, d.phase, d.is_ball, d.is_legal,
     d.batter, d.batter_name, ba.batting_hand AS batter_hand, ba.nationality AS batter_nat,
     ba.overseas AS batter_overseas, d.position,
     d.bowler, d.bowler_name, bo.bowling_arm AS bowler_arm, bo.bowling_kind AS bowler_kind,
@@ -204,7 +219,7 @@ await run(`CREATE TABLE innings_player AS
     SELECT match_id, innings, batter AS person_id, any_value(batter_name) AS name,
            any_value(batting_team) AS team, any_value(bowling_team) AS opponent,
            sum(runs_batter) AS runs,
-           count(*) FILTER (wides = 0) AS balls,          -- balls faced exclude wides
+           count(*) FILTER (is_ball AND wides = 0) AS balls,  -- faced: no wides, no run-out rows
            count(*) FILTER (runs_batter = 4) AS fours,
            count(*) FILTER (runs_batter = 6) AS sixes,
            min(position) AS position
@@ -216,14 +231,14 @@ await run(`CREATE TABLE innings_player AS
     SELECT match_id, innings, bowler, over,
            sum(runs_total - byes - legbyes - penalty) AS conceded,  -- not the bowler's fault
            count(*) FILTER (NOT is_legal) AS illegal
-    FROM d GROUP BY 1, 2, 3, 4),
+    FROM d WHERE is_ball GROUP BY 1, 2, 3, 4),
   bowl AS (
     SELECT d.match_id, d.innings, d.bowler AS person_id, any_value(d.bowler_name) AS name,
            any_value(d.bowling_team) AS team, any_value(d.batting_team) AS opponent,
            count(*) FILTER (d.is_legal) AS balls_bowled,
            sum(d.runs_total - d.byes - d.legbyes - d.penalty) AS runs_conceded,
            count(*) FILTER (d.dismissal_kind IN ${BOWLER_WICKETS}) AS wickets
-    FROM d GROUP BY 1, 2, 3),
+    FROM d WHERE d.is_ball GROUP BY 1, 2, 3),
   maid AS (
     SELECT match_id, innings, bowler AS person_id, count(*) AS maidens
     FROM overs WHERE conceded = 0 AND illegal = 0 GROUP BY 1, 2, 3)
@@ -259,7 +274,11 @@ const check = async (label: string, sql: string, expected: number) =>
 
 await check("matches", `SELECT count(*) FROM matches`, 1243);
 await check("innings", `SELECT count(DISTINCT (match_id, innings)) FROM deliveries`, 2514);
-await check("deliveries", `SELECT count(*) FROM deliveries`, 295732);
+await check("deliveries", `SELECT count(*) FROM deliveries WHERE is_ball`, 295732);
+await check("non-striker outs", `SELECT count(*) FROM deliveries WHERE NOT is_ball`, 571);  // 569 outside super overs
+// Every dismissal belongs to the batter it happened to, on a row where they are the batter.
+await check("outs without owner", `SELECT count(*) FILTER (is_ball AND player_out IS NOT NULL)
+             - count(*) FILTER (player_out = batter) FROM deliveries`, 0);
 await check("wickets", `SELECT count(*) FROM deliveries WHERE is_wicket`, 14705);
 await check("people", `SELECT count(*) FROM enr`, 964);
 await check("venues", `SELECT count(DISTINCT venue) FROM matches`, 36);
@@ -268,6 +287,8 @@ await check("seasons", `SELECT count(DISTINCT season) FROM matches`, 19);
 await check("batting hands", `SELECT count(batting_hand) FROM enr`, 866);
 await check("bowling styles", `SELECT count(bowling_style) FROM enr`, 798);
 await check("nationalities", `SELECT count(nationality) FROM enr`, 896);
+await check("Kohli dismissals", `SELECT count(*) FROM deliveries WHERE player_out = 'ba607b88'
+             AND batter = player_out AND dismissal_kind <> 'retired hurt' AND NOT is_super_over`, 231);
 await check("Kohli runs", `SELECT sum(runs_batter) FROM deliveries WHERE batter_name = 'V Kohli' AND NOT is_super_over`, 9336);
 await check("Chahal wickets", `SELECT count(*) FROM deliveries WHERE bowler_name = 'YS Chahal'
              AND NOT is_super_over AND dismissal_kind IN ${BOWLER_WICKETS}`, 233);

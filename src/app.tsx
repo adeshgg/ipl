@@ -25,7 +25,7 @@ import {
 } from "./query";
 import { compile, roleOf } from "./sql";
 import { boot, type Db, type Row } from "./db";
-import { PEOPLE_SQL, classify, type People } from "./classify";
+import { PEOPLE_SQL, classify, peopleFrom, type People } from "./classify";
 
 type Scalar = string | number | boolean;
 /** `search` is what the user types; `label` is what the chip shows once they have picked. */
@@ -219,7 +219,7 @@ export function App() {
     (booting ??= boot(setStatus))
       .then(async (ready) => {
         setData(optionsFrom(await ready.query(OPTION_SQL)));
-        setPeople(Object.fromEntries((await ready.query(PEOPLE_SQL)).map((r) => [r.name, r.id])));
+        setPeople(peopleFrom(await ready.query(PEOPLE_SQL)));
         setDb(ready);
       })
       .catch((e: Error) => setStatus(`the database did not start — ${e.message}`));

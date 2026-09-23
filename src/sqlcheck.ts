@@ -43,6 +43,10 @@ for (const cs of CASES) {
 const KOHLI = "ba607b88", CHAHAL = "57ee1fde";
 const spots: Array<[string, Query, string, number]> = [
   ["Kohli career runs", { filters: { batter: [KOHLI] }, groupBy: null, metric: "runs" }, "runs", 9336],
+  // 9336 / 231. Without the ETL's non-striker rows it reads 40.77, and those rows must not be
+  // faced: the balls-faced count is the one from before they existed.
+  ["Kohli career average", { filters: { batter: [KOHLI] }, groupBy: null, metric: "average" }, "average", 40.42],
+  ["Kohli career balls faced", { filters: { batter: [KOHLI] }, groupBy: null, metric: null }, "balls_faced", 6926],
   ["Chahal career wickets", { filters: { bowler: [CHAHAL] }, groupBy: null, metric: "wickets" }, "wickets", 233],
   ["SRH's best 2024 total",
    { filters: { team: ["Sunrisers Hyderabad"], season: [2024] }, groupBy: "team_innings", metric: "runs", limit: 1 },

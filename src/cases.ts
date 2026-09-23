@@ -1,5 +1,5 @@
 /**
- * The evaluation corpus — 61 questions with hand-asserted query objects.
+ * The evaluation corpus — 63 questions with hand-asserted query objects.
  *
  * The questions came from askcric `test/nl-cases.ts` and include real observed LLM failures
  * (Gemini + Groq, 2026-06-27). The QUESTIONS are the asset; the labels are not. These were
@@ -24,7 +24,7 @@ const P = {
   kohli: "ba607b88", rohit: "740742ef", dhoni: "4a8a2e3b", warner: "dcce6f09",
   russell: "bbd41817", maxwell: "b681e71e", abd: "c4487b84", bumrah: "462411b3",
   chahal: "57ee1fde", rashid: "5f547c8b", starc: "3fb19989", ashwin: "495d42a5",
-  jadeja: "fe93fd9d", raina: "1dc12ab9", rayudu: "70d205c9",
+  jadeja: "fe93fd9d", raina: "1dc12ab9", rayudu: "70d205c9", jaiswal: "6c19c6e5",
 } as const;
 
 /** The latest season in the data. Everything relative ("this season") anchors here. */
@@ -93,6 +93,10 @@ export const CASES: Case[] = [
   { id: "rohit-vs-offspin", q: "Rohit Sharma against off-spin", category: "matchup-subject-vs-bowlertype",
     expect: c({ filters: { batter: [P.rohit], bowler_arm: "right", bowler_kind: "spin", bowler_spin: "finger" } }),
     note: "off-spin = right-arm finger-spin." },
+  { id: "jaiswal-vs-left-arm-pace", q: "Jaiswal against left-arm pace", category: "matchup-subject-vs-bowlertype",
+    expect: c({ filters: { batter: [P.jaiswal], bowler_arm: "left", bowler_kind: "pace" } }),
+    note: "Added 2026-09-23. The lexer knew 70 hand-typed names, so anyone else vanished and this " +
+          "answered every batter against left-arm pace, pooled. The gazetteer is the data now." },
   { id: "abd-vs-left-arm-orthodox", q: "AB de Villiers vs left-arm orthodox", category: "matchup-subject-vs-bowlertype",
     expect: c({ filters: { batter: [P.abd], bowler_arm: "left", bowler_kind: "spin", bowler_spin: "finger" } }) },
 
@@ -181,6 +185,10 @@ export const CASES: Case[] = [
   // ── composition: filters stack, nothing special happens ────────────────────────────────────
   { id: "kohli-vs-left-arm-pace-death", q: "Kohli vs left-arm pace in the death overs", category: "composition-stacking",
     expect: c({ filters: { batter: [P.kohli], bowler_arm: "left", bowler_kind: "pace", phase: "death" } }) },
+  { id: "kohli-vs-left-arm-pace-at-death", q: "Kohli against left arm pace at death", category: "composition-stacking",
+    expect: c({ filters: { batter: [P.kohli], bowler_arm: "left", bowler_kind: "pace", phase: "death" } }),
+    note: "Reported 2026-09-23: 'at death' was not a phase, so this came back as all 20 overs — " +
+          "the same number as the question without it." },
   { id: "lhb-most-sixes-pp", q: "Most sixes by left-handers in the powerplay", category: "composition-stacking",
     expect: top({ filters: { batter_hand: "left", phase: "powerplay" }, groupBy: "batter", metric: "sixes" }) },
   { id: "rohit-vs-spin-2020", q: "Rohit vs spin in IPL 2020", category: "composition-stacking",

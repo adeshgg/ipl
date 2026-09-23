@@ -10,9 +10,11 @@
  * left is the part that genuinely needs reading English — which side each named person is on,
  * which attributes are mentioned, what one row of the answer means, and what it is ranked by.
  *
- * Its check is `pnpm eval`, which runs all 61 corpus questions through here.
+ * Its check is `pnpm eval`, which runs every corpus question through here.
  */
-import { lex, qualifierMetric, type Mention } from "./lexer";
+import { lex, qualifierMetric, type Mention, type People } from "./lexer";
+// app.tsx imports this file once and nothing else of the text box, so the type travels with it.
+export type { People };
 import {
   METRICS, grainOf, naturalDir,
   type Filters, type GroupBy, type MetricId, type Query,
@@ -28,18 +30,20 @@ const URL = "https://classifier.dev/v1/classify";
  */
 export const THRESHOLD = 0.9;
 
-/** Person names, lower-cased, to ids. Built once from the Parquet by `PEOPLE_SQL`. */
-export type People = Record<string, string>;
 /**
- * Both spellings, because the lexer writes "MS Dhoni" and the enrichment writes Wikipedia titles.
- * The title's disambiguator — "Steve Smith (cricketer)" — is not part of anyone's name.
- * ponytail: two people with one name resolve to whichever row came last. Fine for the lexer's ~70
- * famous names; revisit when the gazetteer is built from all 964.
+ * The gazetteer, read out of the Parquet: both spellings, because Cricsheet writes "V Kohli" and
+ * the enrichment writes Wikipedia titles. The title's disambiguator — "Steve Smith (cricketer)" —
+ * is not part of anyone's name. A name two people share (there is one: Harmeet Singh) comes back
+ * with no id, so it stays unmasked instead of silently becoming the wrong person.
  */
 export const PEOPLE_SQL = `
-  SELECT DISTINCT lower(regexp_replace(full_name, ' \\(.*\\)$', '')) AS name, person_id AS id
-  FROM innings_player WHERE full_name IS NOT NULL
-  UNION SELECT DISTINCT lower(name), person_id FROM innings_player`;
+  SELECT name, CASE WHEN count(DISTINCT id) = 1 THEN any_value(id) END AS id FROM (
+    SELECT DISTINCT regexp_replace(full_name, ' \\(.*\\)$', '') AS name, person_id AS id
+    FROM innings_player WHERE full_name IS NOT NULL
+    UNION SELECT DISTINCT name, person_id FROM innings_player)
+  GROUP BY name`;
+export const peopleFrom = (rows: Record<string, unknown>[]): People =>
+  Object.fromEntries(rows.map((r) => [String(r.name), r.id == null ? null : String(r.id)]));
 
 // ── what the model is asked ──────────────────────────────────────────────────────────────────
 interface Dim { labels: string[]; instructions: string }
@@ -132,7 +136,7 @@ const VALUE: Record<string, Record<string, unknown>> = {
 const NAMED: Partial<Record<GroupBy, keyof Filters>> = { batter: "batter", bowler: "bowler", team: "team" };
 
 export async function classify(text: string, people: People): Promise<Classified> {
-  const lx = lex(text);
+  const lx = lex(text, people);
   const players = lx.mentions.filter((m) => m.kind === "player");
   const dims: Record<string, Dim> = { ...ATTRIBUTES, ...SHAPE };
   for (const m of players) dims[m.placeholder] = roleDim(m);
@@ -172,15 +176,13 @@ export async function classify(text: string, people: People): Promise<Classified
   if (lx.phaseHint) f.phase = lx.phaseHint;
   if (lx.overRange) f.over = lx.overRange;
   if (lx.battingPositions) f.position = lx.battingPositions;
-  const teams = lx.mentions.filter((m) => m.kind === "franchise").map((m) => m.canonical);
+  const teams = lx.mentions.filter((m) => m.kind === "franchise").map((m) => m.id);
   if (teams.length) f.team = teams;
   // A name the lexer found is certain; only its side is a judgement, so a person is never dropped
   // for a low-confidence role — the chip shows which side they landed on and one click moves them.
   for (const m of players) {
-    const id = people[m.canonical.toLowerCase()];
-    if (!id) continue;
     const role = answers[m.placeholder]?.label === "bowler" ? "bowler" : "batter";
-    (f[role] ??= []).push(id);
+    (f[role] ??= []).push(m.id);
   }
 
   // ── what the model owns ──

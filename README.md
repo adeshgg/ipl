@@ -49,8 +49,8 @@ nothing to secure. Queries take 2–19ms, which means no spinners and no loading
 ADR 0001.
 
 **Three grains, one template.** A ball sits inside an innings sits inside a match, so a row can
-mean exactly three things — and that list is closed. `deliveries` (295,732 rows),
-`innings_player` (33,576), `matches` (1,243). Every question compiles to the same SQL; only the
+mean exactly three things — and that list is closed. `deliveries` (295,732 balls, plus a row per
+non-striker dismissal), `innings_player` (33,522), `matches` (1,243). Every question compiles to the same SQL; only the
 grain and the expressions change, and the metric declares its own grain so a wrong pairing is
 unrepresentable. Cricket correctness (average divides by dismissals, strike-rate balls exclude
 wides, a bowler is charged wides and no-balls but not byes) lives in the metric expressions,
@@ -99,7 +99,7 @@ databases that change.
 | `src/app.tsx` | the chips, the URL, the answer. Every chip is generated from the schema |
 | `src/db.ts` | duckdb-wasm and the three Parquet files, booted once |
 | `src/smoke.ts` | drives the built app in headless Chrome and checks it against the Node answer |
-| `src/lexer.ts` | names → ids, and the numeric extractors. Measured 59/59, used as-is |
+| `src/lexer.ts` | names → ids from a gazetteer read out of the data, and the numeric extractors. Checked offline by `pnpm corpus` |
 | `src/classify.ts` | free text → the query object, via the lexer and one classifier.dev call. The only model, and deletable |
 | `src/eval.ts` | runs all 61 questions through the text box's path and scores the object, plus a calibration table |
 | `src/bench.ts`, `spike.html` | step 1's latency measurements, in Node and in a real page |

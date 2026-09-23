@@ -14,8 +14,14 @@ so the data has exactly three grains. This list is closed. No future question ad
 because there is nothing else to nest.
 
 ### Ball grain
-One row is one delivery bowled. ~295,732 rows.
+One row is one delivery bowled, seen from the striker's end. 295,732 rows.
 Answers questions about balls: runs scored, sixes hit, dots bowled, wickets taken.
+
+Plus one row per **non-striker dismissal** (571, `is_ball = false`): the same ball seen from the
+end of the batter who was run out without facing it. It carries that batter's id and that ball's
+bowler, over and phase, and zero of everything countable, so it adds a dismissal to their record
+and nothing else. Without it those dismissals belong to nobody, because a ball row's batter is the
+striker. Anything that counts balls faced says `is_ball`.
 
 ### Player-innings grain
 One row is one player's performance in one innings. ~35,000 rows.
@@ -92,7 +98,8 @@ A delivery that counts toward the over. Wides and no-balls are not legal balls.
 
 ### Batting average
 Runs divided by **dismissals**, not by innings. A not-out innings does not increase the divisor,
-and neither does a **retired hurt** — the batter was not out. A *retired out* is a dismissal.
+and neither does a **retired hurt** — the batter was not out. A *retired out* is a dismissal, and so
+is a **run-out at the non-striker's end**, which is why the ball grain has a row for it.
 
 ### Strike rate
 Runs per 100 balls faced, where balls faced **excludes wides**.

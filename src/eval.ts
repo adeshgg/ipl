@@ -8,18 +8,17 @@
  *   - calibration of the RAW model answers — whether the confidence is honest enough for
  *     `THRESHOLD` to mean anything. Decision 13 stands on this table.
  *
- * It calls classifier.dev for real: 61 requests, ~14 decisions each, well inside the free
+ * It calls classifier.dev for real: one request per question, ~14 decisions each, well inside the free
  * 20,000/day. It is a measurement, not a gate — it fails only when the classifier is unreachable.
  */
 import { DuckDBInstance } from "@duckdb/node-api";
 import { CASES } from "./cases";
-import { PEOPLE_SQL, THRESHOLD, classify, type Answer, type People } from "./classify";
+import { PEOPLE_SQL, THRESHOLD, classify, peopleFrom, type Answer } from "./classify";
 import type { Query } from "./query";
 
 const conn = await (await DuckDBInstance.create(":memory:")).connect();
 await conn.run(`CREATE VIEW innings_player AS SELECT * FROM read_parquet('public/data/innings_player.parquet')`);
-const people: People = Object.fromEntries(
-  (await (await conn.run(PEOPLE_SQL)).getRowObjects()).map((r) => [String(r.name), String(r.id)]));
+const people = peopleFrom(await (await conn.run(PEOPLE_SQL)).getRowObjects());
 
 /** The label the model should have given, derived from the labelled object. */
 const LABEL: Record<string, (v: unknown) => string> = {
@@ -63,7 +62,7 @@ for (const cs of supported) {
     ms += performance.now() - t;
     if (got.error) { errors++; misses.push(`${cs.id}: ERROR ${got.error}`); return; }
 
-    const idOf = Object.fromEntries(got.mentions.map((m) => [m.placeholder, people[m.canonical.toLowerCase()]!]));
+    const idOf = Object.fromEntries(got.mentions.map((m) => [m.placeholder, m.id]));
     for (const [dim, a] of Object.entries(got.answers)) {
       const want = expectedLabel(dim, cs.expect!, idOf);
       if (want !== null) raw.push({ a, ok: a.label === want });

@@ -108,8 +108,12 @@ interface MetricDef {
  * no-balls but not byes, leg-byes or penalties, and a run-out is nobody's wicket. Super overs are
  * excluded in the WHERE rather than here, because they are rows and not arithmetic.
  */
-const FACED = "count(*) FILTER (wides = 0)";
-/** Retired hurt is not a dismissal, so it must not divide an average. Retired out is one. */
+/** `is_ball` is false only on a non-striker's dismissal row, which no one faced. See etl.ts. */
+const FACED = "count(*) FILTER (is_ball AND wides = 0)";
+/**
+ * Retired hurt is not a dismissal, so it must not divide an average. Retired out is one. A run-out
+ * at the non-striker's end counts because the ETL gives it a row whose batter is the one dismissed.
+ */
 const OUT = "count(*) FILTER (player_out = batter AND dismissal_kind <> 'retired hurt')";
 const WKTS = "count(*) FILTER (dismissal_kind IN " +
              "('bowled', 'caught', 'caught and bowled', 'lbw', 'stumped', 'hit wicket'))";
@@ -150,7 +154,7 @@ export const METRICS = {
   highest_score: { sql: "max(runs)", grain: "innings_player", family: "batting", desc: "a batter's highest individual score in one innings", why: INNINGS_GRAIN },
   innings: { sql: "count(*) FILTER (runs IS NOT NULL)", grain: "innings_player", family: "batting", desc: "innings played",
              why: "No question ranks by it, but the lexer emits 'innings' as a qualifier noun " +
-                  "(\"minimum 20 innings\"), and lexer.ts is used as-is at 59/59." },
+                  "(\"minimum 20 innings\"), so a qualifier on innings needs somewhere to land." },
 } as const satisfies Record<string, MetricDef>;
 
 export type MetricId = keyof typeof METRICS;

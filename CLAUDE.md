@@ -3,10 +3,13 @@
 Ask questions about 19 seasons of IPL in plain English. One text box instead of twenty filtered
 pages.
 
-**Status: build-order steps 1–4 done (1–3 on 2026-09-20, 4 on 2026-09-23).** The ETL and the
-three Parquet files exist and reconcile, the query object in `src/query.ts` is derived from the
-re-labelled corpus, the chips answer questions with no model, and the text box fills the same
-object through `src/classify.ts`. **Next: build-order step 5, the three views.**
+**Status: build-order steps 1–4 done (1–3 on 2026-09-20, 4 on 2026-09-23), then a correctness
+review of 1–4 on 2026-09-23.** The ETL and the three Parquet files exist and reconcile, the query
+object in `src/query.ts` is derived from the re-labelled corpus, the chips answer questions with no
+model, and the text box fills the same object through `src/classify.ts`. The review made the
+lexer's gazetteer the data, checks the lexer offline in `pnpm corpus`, and gave the ball grain a
+row per non-striker dismissal; *What the review after step 4 found* in NOTES.md has the detail and
+four known issues, each assigned to a step. **Next: build-order step 5, the three views.**
 
 **Step 5: the three views.** Today every answer is one plain table in `Answer` in `src/app.tsx`.
 Replace it with three views, chosen by the shape of the result (decision 11), never by the
@@ -104,7 +107,7 @@ Vite + React + TypeScript, deployed as static files. **Zero serverless functions
 
 ## What survives from the spike
 
-`src/lexer.ts` (works, 59/59, use as-is) and `src/cases.ts` (the corpus — the only instrument that
+`src/lexer.ts` (its gazetteer is now read from the data; see *What the review after step 4 found*) and `src/cases.ts` (the corpus — the only instrument that
 can measure whether the vocabulary is good enough, re-labelled in step 2).
 
 Step 1 added `src/etl.ts`, `src/bench.ts` and `spike.html`. Step 2 added `src/query.ts` (the query
@@ -121,10 +124,10 @@ new harness, rebuilt against the new object in step 4.
 
 ```bash
 pnpm install
-pnpm etl          # JSON + CSV -> public/data/*.parquet. Its 14 asserts are the whole test suite
-pnpm corpus       # the 61 cases: valid, and every field demanded by a question or justified
-pnpm sql          # the same 61, compiled to SQL and run against the Parquet
-pnpm eval         # the 61 through the classifier, for real: accuracy and calibration (needs network)
+pnpm etl          # JSON + CSV -> public/data/*.parquet. Its 17 asserts are the whole test suite
+pnpm corpus       # the 63 cases: valid, every field demanded or justified, and the lexer reads each as labelled
+pnpm sql          # the same 63, compiled to SQL and run against the Parquet
+pnpm eval         # the 63 through the classifier, for real: accuracy and calibration (needs network)
 pnpm smoke        # the built app in headless Chrome: same question, same number, typed or clicked
 pnpm bench        # the same wasm the browser runs, timed, in Node
 pnpm dev          # the app, at /. /spike.html is still step 1's measurement page

@@ -22,7 +22,8 @@ classifier used in exactly one place.
 ### The data
 
 **1. Three grains, and only three.** Cricket nests a ball inside an innings inside a match, so
-there are exactly three things a row can mean: `deliveries` (~295,732 rows), `innings_player`
+there are exactly three things a row can mean: `deliveries` (295,732 balls, plus 571 non-striker
+dismissal rows — see *What the review after step 4 found*), `innings_player`
 (~35,000), `matches` (1,243). This list is closed — no future question adds a fourth, because
 there is nothing else to nest. Definitions in `CONTEXT.md`.
 
@@ -382,6 +383,61 @@ funded key behind exactly one serverless function, and nothing else in the desig
 
 ---
 
+## What the review after step 4 found
+
+Prompted by a report: "Kohli against left arm pace at death" gave the same number as the question
+without "at death". The lexer knew "at the death" and "death overs" but not "at death", and phase
+is the lexer's alone, so the filter dropped without a word. This was **decision 15's failure
+mode, not a parsing detail**: a confident answer to a question nobody asked.
+
+**The same hole was much larger for names.** The lexer's gazetteer was the spike's 70 hand-typed
+names, not the 964 decision 12 describes. Anyone else — Suryakumar, Jaiswal, Klaasen, Head —
+vanished, and "Suryakumar Yadav against spin" answered every batter against spin, pooled. The
+gazetteer is now the data: every Wikipedia title and scorecard name in `innings_player` (1,442
+names for 804 players), plus a first name or surname that only one player has. Two rules keep it
+honest: a name two people share (Harmeet Singh) resolves to nobody, and a unique surname that is
+also an English word — More, Head, Deep, White, Hope — needs the full name, because "more than
+500 balls" is not about Kiran More. The franchise list gained the five defunct teams and the old
+names. ~3.5ms per question.
+
+**The lexer had no offline check.** Its only measurement was `pnpm eval`, which needs the network
+and is not a gate. `pnpm corpus` now runs `lex()` over every case and fails on any field the lexer
+owns that does not match the label: people, teams, seasons, phase, overs, positions, qualifier
+floor, top-N. Reverting the phase regex fails it on the reported question. Two cases were added:
+`kohli-vs-left-arm-pace-at-death` and `jaiswal-vs-left-arm-pace`. `pnpm eval`: 56/62 exact, the
+same six below-bar misses as step 4, nothing new.
+
+**Batting averages missed non-striker dismissals.** `OUT` counts `player_out = batter`, and the
+batter of a ball row is the striker, so a run-out at the non-striker's end belonged to nobody's
+average: 567 dismissals in 19 seasons (569 non-striker outs, less 2 retired hurt). Kohli's career
+average read 40.77; it is 40.42 (9,336 / 231). 54 of those batters never faced a ball, so
+`innings_player` was missing those innings too. Attributing each one to the batter's last faced
+ball was measured and rejected: 42% of the time that is a different bowler, which corrupts
+matchups.
+
+The fix, approved: the ETL writes one extra row per non-striker dismissal — the same ball from the
+dismissed batter's end, `is_ball = false`, zero runs, not legal, not a wicket — so `OUT` finds it
+with no change, and `FACED` is the one expression that had to learn `is_ball`. The bowling CTEs in
+the ETL stand on `is_ball` rows so maidens cannot move. Every corpus answer was diffed before and
+after: only `dismissals` and `average` changed. It is a refinement of what a ball row means, not a
+fourth grain. Guarded by three new ETL asserts (571 such rows, every dismissal owned by a row
+whose batter it is, Kohli 231) and two `pnpm sql` spots (Kohli 40.42, balls faced still 6,926).
+
+**Found and left, each with the step that owns it:**
+
+- *A name the gazetteer does not know still pools silently* — "Kohly vs spin" is every batter
+  against spin. The chips show no batter, and that is all. Step 6: the text box should say which
+  words it did not use.
+- *"CSK vs MI head to head" answers instead of declining.* It is the corpus's one unsupported
+  case, and `pnpm eval` skips unsupported cases, so nothing measures what the app does with it:
+  two franchise rows of batting numbers. Decision 15 says decline. Step 6, or sooner if cheap.
+- *A hand-edited link with an unknown metric or filter crashes the render* instead of reaching
+  the "does not fit" message: `readUrl` in `app.tsx` trusts the JSON's keys. Step 5 touches
+  `Answer` anyway.
+- *`ORDER BY` has no tie-break*, so rows level on the metric swap between runs — a `LIMIT 10` can
+  show a different tenth row. Harmless today; step 5's ranked table should not depend on it.
+
+
 ## Build order
 
 The two unknowns that gated everything are closed. Steps 1 to 4 are done; **step 5 is where a new
@@ -422,15 +478,15 @@ Stop after 6 and use it before deciding anything else.
 | `docs/diagram/` | the whole design as one Excalidraw canvas, plus a written walkthrough |
 | `src/query.ts` | the query object and the whole vocabulary. Derived from the corpus, step 2 |
 | `src/cases.ts` | the 61-question labelled corpus, re-labelled against `query.ts`. The measuring instrument |
-| `src/corpus.ts` | `pnpm corpus` — proves every field is demanded by a question or justified in writing |
+| `src/corpus.ts` | `pnpm corpus` — every field demanded or justified, and the lexer reads every question as labelled |
 | `src/sql.ts` | the query object -> one SQL string. The only place SQL is assembled |
 | `src/sqlcheck.ts` | `pnpm sql` — compiles all 61 questions and runs them against the real Parquet |
 | `src/app.tsx` | the chips, the URL, the answer. Step 3 |
 | `src/smoke.ts` | `pnpm smoke` — drives the built app in headless Chrome and checks it against Node |
 | `src/db.ts` | duckdb-wasm and the three Parquet files, booted once |
 | `src/ui.css`, `index.html` | step 3's clothes. Decision 19 is step 6 |
-| `src/etl.ts` | the ETL. Its 14 reconciliation asserts are its whole test suite |
-| `src/lexer.ts` | the deterministic extractor. Works, 59/59, used as-is |
+| `src/etl.ts` | the ETL. Its 17 reconciliation asserts are its whole test suite |
+| `src/lexer.ts` | the deterministic extractor. Its gazetteer is the data; its check is the lexer half of `pnpm corpus` |
 | `src/classify.ts` | free text -> the query object: lexer, one classifier.dev call, plain code. Step 4 |
 | `src/eval.ts` | `pnpm eval` — the 61 through `classify()`, scored on the object, with calibration |
 | `src/bench.ts`, `spike.html` | step 1's latency measurements, in Node and in a page |

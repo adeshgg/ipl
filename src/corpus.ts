@@ -2,14 +2,22 @@
  * The corpus check. `pnpm corpus`.
  *
  * Step 2's rule, from NOTES.md: an enum value exists only because a real question demanded it.
- * This turns that from a good intention into a build failure. It walks the 61 labelled cases,
+ * This turns that from a good intention into a build failure. It walks the labelled cases,
  * counts what each field and value is actually used for, and fails on anything in `query.ts`
  * that no question asked for and that carries no written reason.
  *
  * It also catches the ways a hand-written label goes quietly wrong: a redundant sort direction,
  * a qualifier at a different grain from the metric, a limit on a query that returns one row.
+ *
+ * And it holds the lexer to the labels, offline: every field the lexer owns — who is named, the
+ * teams, seasons, phase, overs, positions, qualifier floor and top-N — must come out of the
+ * question exactly as labelled. A phrase the lexer does not know drops a filter without a word,
+ * so this is the check that catches it; `pnpm eval` needs the network and is not a gate.
  */
+import { DuckDBInstance } from "@duckdb/node-api";
 import { CASES, CATEGORIES, byCategory } from "./cases";
+import { PEOPLE_SQL, peopleFrom } from "./classify";
+import { lex } from "./lexer";
 import {
   FILTER_FIELDS, GROUP_BY, METRICS, naturalDir, grainOf,
   type FilterField, type GroupBy, type MetricId,
@@ -54,6 +62,32 @@ for (const cs of CASES) {
     fail(cs.id, "is entirely empty — nothing would run");
 }
 
+// ── The lexer: what it owns, it must get exactly right ───────────────────────────────────────
+const conn = await (await DuckDBInstance.create(":memory:")).connect();
+await conn.run(`CREATE VIEW innings_player AS SELECT * FROM read_parquet('public/data/innings_player.parquet')`);
+const people = peopleFrom(await (await conn.run(PEOPLE_SQL)).getRowObjects());
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const sorted = (xs: string[] | undefined) => (xs?.length ? [...xs].sort() : null);
+let lexed = 0;
+for (const cs of CASES) {
+  const q = cs.expect;
+  if (!q) continue;
+  const lx = lex(cs.q, people);
+  const f = q.filters;
+  const got: Record<string, [unknown, unknown]> = {
+    people: [sorted(lx.mentions.filter((m) => m.kind === "player").map((m) => m.id)),
+             sorted([...(f.batter ?? []), ...(f.bowler ?? [])])],
+    team: [sorted(lx.mentions.filter((m) => m.kind === "franchise").map((m) => m.id)), sorted(f.team)],
+    season: [lx.seasons, f.season], phase: [lx.phaseHint, f.phase], over: [lx.overRange, f.over],
+    position: [lx.battingPositions, f.position], "at least": [lx.qualifier?.value, q.having?.min],
+  };
+  // The lexer always has a top-N (10 when unsaid); only a leaderboard applies it.
+  if (q.limit != null) got.top = [lx.limit, q.limit];
+  const wrong = Object.entries(got).filter(([, [a, b]]) => !same(a, b));
+  for (const [k, [a, b]] of wrong) fail(cs.id, `the lexer read ${k} as ${JSON.stringify(a ?? null)}, labelled ${JSON.stringify(b ?? null)}`);
+  if (!wrong.length) lexed++;
+}
+
 const ids = CASES.map((cs) => cs.id);
 for (const id of ids) if (ids.indexOf(id) !== ids.lastIndexOf(id)) fail(id, "duplicate case id");
 
@@ -83,7 +117,7 @@ for (const k of CATEGORIES) {
   console.log(`  ${k.padEnd(32)} ${String(n).padStart(2)}${dead ? `  (${dead} declined)` : ""}`);
 }
 
-console.log("\ndemand — how many of the 61 questions need each thing");
+console.log(`\ndemand — how many of the ${CASES.length} questions need each thing`);
 for (const [kind, m] of [["filter", demand.filter], ["groupBy", demand.groupBy], ["metric", demand.metric]] as const) {
   console.log(`  ${kind}`);
   for (const [k, cs] of [...m].sort((a, b) => b[1].length - a[1].length))
@@ -98,6 +132,8 @@ if (undemanded.length) {
     else fail(`${u.kind} ${u.name}`, "nothing demands it and it carries no `why` — delete it or justify it");
   }
 }
+
+console.log(`\nlexer — ${lexed}/${supported} questions read exactly on every field it owns`);
 
 const declined = CASES.filter((cs) => cs.expect === null);
 if (declined.length) {
