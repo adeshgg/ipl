@@ -149,6 +149,48 @@ export function maskEntities(question: string, people: People): Masked {
   return { masked, mentions };
 }
 
+const distance = (a: string, b: string) => {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++)
+      next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]!;
+};
+
+/**
+ * Words left after masking that are one typo from a name the gazetteer knows — "Kohly". A name
+ * the gazetteer misses does not fail, it vanishes, and the question quietly pools every batter;
+ * this is what lets the text box say so. `pnpm corpus` holds it to no hits on the corpus.
+ *
+ * ponytail: 727 of 205,124 dictionary words are one edit from a name ("ahead", "angel"), so the
+ * text box only asks when nobody was found. A word-frequency list would let it ask always.
+ */
+export function nearMisses(masked: string, people: People): { word: string; canonical: string }[] {
+  const names = [...gazetteer(people)].filter(([k]) => !k.includes(" ") && k.length >= 4);
+  const out: { word: string; canonical: string }[] = [];
+  // One edit, same first letter, five letters or more: looser than that and "right" is Luke
+  // Wright, "spinner" is Spencer Johnson and "final" is Pinal Shah.
+  for (const word of new Set(masked.match(/\b[a-z]{5,}\b/gi) ?? [])) {
+    const w = word.toLowerCase();
+    if (NOT_A_NAME.has(w)) continue;
+    const hit = names.find(([k]) => k[0] === w[0] && Math.abs(k.length - w.length) <= 1 && distance(k, w) === 1);
+    if (hit) out.push({ word, canonical: hit[1].canonical });
+  }
+  return out;
+}
+
+/**
+ * "CSK vs MI head to head" wants the matches between two sides, and one row can only describe the
+ * side the subject played for. Nothing in the vocabulary expresses it, so it declines (decision 15)
+ * rather than answering with two franchises' batting numbers.
+ */
+export const headToHead = (question: string, mentions: Mention[]) =>
+  mentions.filter((m) => m.kind === "franchise").length >= 2 &&
+  /\bhead[\s-]to[\s-]head\b|\bh2h\b|\bagainst each other\b|\brecord (?:vs|v|versus|against)\b/i.test(question);
+
 // ── Numeric extraction ───────────────────────────────────────────────────────
 const range = (lo: number, hi: number) => Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
 const clampSeason = (y: number) => Math.min(Math.max(y, EARLIEST_SEASON), LATEST_SEASON);

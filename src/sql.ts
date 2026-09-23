@@ -127,11 +127,13 @@ export function compile(q: Query): string {
   select.push(...metrics.map((m) => `${exprOf(m, teamRow)} AS ${m}`));
 
   // ── ORDER BY ───────────────────────────────────────────────────────────────────────────────
-  // By ordinal, not by alias: a metric can share its name with a column at this grain.
+  // By ordinal, not by alias: a metric can share its name with a column at this grain. Rows level
+  // on the metric break by name, else by key, so a LIMIT keeps the same tenth row every run.
+  const tie = g?.label ? String(keys.length + 1) : keys.map((_, i) => i + 1).join(", ");
   const sort = q.metric
     ? `${select.length - metrics.length + metrics.indexOf(q.metric) + 1} ` +
-      `${q.dir ?? naturalDir(q.metric)} NULLS LAST`
-    : keys.length ? "1" : null;
+      `${q.dir ?? naturalDir(q.metric)} NULLS LAST${tie ? `, ${tie}` : ""}`
+    : tie || null;
 
   if (q.having && METRICS[q.having.metric].grain !== grain)
     throw new Error(`qualifier "${q.having.metric}" stands on ${METRICS[q.having.metric].grain}, not ${grain}`);

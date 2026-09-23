@@ -1,7 +1,7 @@
 # AskCric v2 — decision record
 
-Design settled 2026-09-19. Build order steps 1–3 done 2026-09-20, step 4 2026-09-23; step 5 is
-next. This file records what was decided and why; `CONTEXT.md` holds the vocabulary, `docs/adr/`
+Design settled 2026-09-19. Build order steps 1–3 done 2026-09-20, steps 4–6 2026-09-23. All six
+are done; the next thing is to use it. This file records what was decided and why; `CONTEXT.md` holds the vocabulary, `docs/adr/`
 holds the two decisions that will look wrong in three months, and `docs/diagram/` holds the whole
 thing as one picture.
 
@@ -423,7 +423,8 @@ after: only `dismissals` and `average` changed. It is a refinement of what a bal
 fourth grain. Guarded by three new ETL asserts (571 such rows, every dismissal owned by a row
 whose batter it is, Kohli 231) and two `pnpm sql` spots (Kohli 40.42, balls faced still 6,926).
 
-**Found and left, each with the step that owns it:**
+**Found and left, each with the step that owns it** (all four closed in steps 5 and 6 — see
+*What steps 5 and 6 built*):
 
 - *A name the gazetteer does not know still pools silently* — "Kohly vs spin" is every batter
   against spin. The chips show no batter, and that is all. Step 6: the text box should say which
@@ -438,10 +439,66 @@ whose batter it is, Kohli 231) and two `pnpm sql` spots (Kohli 40.42, balls face
   show a different tenth row. Harmless today; step 5's ranked table should not depend on it.
 
 
+## What steps 5 and 6 built
+
+**The three views are three `if`s in `Answer`** (`src/app.tsx`), on `rows.length` and
+`q.groupBy` and nothing else: one row is a stat line led by the ranked metric or the first of the
+bundle, rows keyed by season are an inline-SVG column chart, anything else is the ranked table. No
+view field, no model. `pnpm smoke` opens one link per view and checks the number against Node:
+Kohli vs left-arm pace 1,437 as a stat line, Kohli's 2016 bar at 973 of 19, and 2024's sixes table
+with Abhishek Sharma first on 42.
+
+**Two bugs the views flushed out, neither visible in the old table:**
+
+- *Sums were not numbers.* duckdb-wasm returns `sum()` as Arrow's 128-bit integer object, and the
+  table only ever called `String()` on it, so every `runs` cell was quietly a string. The chart
+  drew no bars. `db.ts` now converts it with the BigInts.
+- *The answer rendered the last query's rows against the new query object* for one frame of every
+  edit — the view chooser read `q` while `rows` were still the previous answer's. The result now
+  carries the query it answered, and the view reads that.
+
+**`ORDER BY` breaks ties** by name, else by key, so a `LIMIT 10` keeps the same tenth row. The
+table ranks ties level (1, 2, 2, 4): Klaasen and Kohli both hit 38 sixes in 2024.
+
+**Step 6, decision 19:**
+
+- *Chips move as objects* (motion.dev): a new chip pops in, a removed one shrinks out, and the rest
+  slide into the gap. `MotionConfig reducedMotion="user"` turns the movement off; the chart's bars,
+  which morph between answers instead of a spinner, check `useReducedMotion` themselves. motion
+  costs ~45KB gzipped on a ~9.4MB first visit.
+- *First load is a list of steps*, not a throbber, and the text box works from the first frame: a
+  question typed while the data arrives runs the moment it lands (`pnpm smoke` types that way).
+- *Keyboard:* `/` reaches the text box, a chip added from the menu takes focus, and a removed chip
+  hands focus back to the menu.
+- *The empty state is the builder plus one example of each view*, and a declined question lands
+  there too.
+- *Decision 13's offer chip.* An answer between 0.5 and 0.9 that would change the object opens as a
+  dashed chip with the model's first guess and its confidence; `use` rebuilds the object as if that
+  answer had cleared the bar, so an accepted leaderboard group gets its top-N. The 0.90 threshold is
+  unchanged. Chahal "to left- vs right-handers" comes back pooled with *one row per batter hand? 81%*
+  one click away. `pnpm eval` now counts misses the offers repair: **56/62 exact, as in step 4, and 5
+  of the 6 misses are one offer away** — the `batter_hand` and `bowler_kind` groups, "lowest total
+  defended" reading `runs` at 0.71, and "Kohli vs leg-spin" missing its right arm at 0.88. (The
+  fifth, left-handers in the powerplay, was confirmed by one call after eval's own comparison was
+  fixed; a third run in five minutes hit the 403 proxy guard.) The sixth is "Compare Raina and
+  Rayudu", which names no statistic, and the model says so at 1.00.
+
+**The four issues the review left open are closed:**
+
+- *A name the gazetteer does not know* — when the question named nobody, a word one edit from a
+  player ("Kohly") gets a line saying nobody was filtered on, and a button that re-asks with the
+  name. It is gated on nobody being found because 727 of 205,124 dictionary words are one edit
+  from a name ("ahead", "angel"); `pnpm corpus` holds it to zero hits on the corpus.
+- *"CSK vs MI head to head"* declines before any request: two franchises and head-to-head wording
+  is `headToHead` in the lexer, and `pnpm corpus` checks it fires on exactly the unsupported case.
+- *A hand-edited link* with an unknown name or a wrongly shaped chip declines out loud; `pnpm smoke`
+  opens one.
+- *`ORDER BY` tie-break*, above.
+
 ## Build order
 
-The two unknowns that gated everything are closed. Steps 1 to 4 are done; **step 5 is where a new
-agent starts**, and `CLAUDE.md` has the short brief for it.
+The two unknowns that gated everything are closed, and all six steps are done. **Stop here and use
+it** before deciding anything else.
 
 **1. The spike — DONE 2026-09-20.** Both gating unknowns closed; see *What step 1 measured*
 below. Short version: no server, and the latency story holds with room to spare.
@@ -455,10 +512,10 @@ product answers questions with no model in it anywhere.
 removable — if the classifier is deleted the app still works, which is the property that keeps it
 off the critical path.
 
-**5. The three views.** Stat line, ranked table, chart, chosen by result shape. The brief is in
-`CLAUDE.md`.
+**5. The three views — DONE 2026-09-23.** Stat line, ranked table, chart, chosen by result shape.
+See *What steps 5 and 6 built*.
 
-**6. Make it feel good.** Decision 19. Motion on the chips, the designed first-load state, the
+**6. Make it feel good — DONE 2026-09-23.** Decision 19. Motion on the chips, the designed first-load state, the
 keyboard paths, the empty state, and decision 13's low-confidence chip. Today a below-bar answer
 is dropped; step 6 opens it as a chip showing the model's first guess. This is a named step, not a polish pass that gets cut — the
 interface being genuinely nice is part of why this project exists.
@@ -481,10 +538,10 @@ Stop after 6 and use it before deciding anything else.
 | `src/corpus.ts` | `pnpm corpus` — every field demanded or justified, and the lexer reads every question as labelled |
 | `src/sql.ts` | the query object -> one SQL string. The only place SQL is assembled |
 | `src/sqlcheck.ts` | `pnpm sql` — compiles all 61 questions and runs them against the real Parquet |
-| `src/app.tsx` | the chips, the URL, the answer. Step 3 |
-| `src/smoke.ts` | `pnpm smoke` — drives the built app in headless Chrome and checks it against Node |
+| `src/app.tsx` | the chips, the URL, and the three views. Steps 3, 5 and 6 |
+| `src/smoke.ts` | `pnpm smoke` — drives the built app in headless Chrome: one check per view, against Node |
 | `src/db.ts` | duckdb-wasm and the three Parquet files, booted once |
-| `src/ui.css`, `index.html` | step 3's clothes. Decision 19 is step 6 |
+| `src/ui.css`, `index.html` | the clothes. Motion is in `app.tsx`; decision 19 is step 6 |
 | `src/etl.ts` | the ETL. Its 17 reconciliation asserts are its whole test suite |
 | `src/lexer.ts` | the deterministic extractor. Its gazetteer is the data; its check is the lexer half of `pnpm corpus` |
 | `src/classify.ts` | free text -> the query object: lexer, one classifier.dev call, plain code. Step 4 |

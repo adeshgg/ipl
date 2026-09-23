@@ -15,17 +15,18 @@
  * `set()` — the same door a chip goes through. Delete the `classify` import and the <form>, and
  * everything else here still works.
  *
- * The result is one plain table on purpose. The three views — stat line, ranked table, chart,
- * chosen by the shape of the result and not by a model — are build order step 5.
+ * Decision 11: the view is chosen by the shape of the result, never by the classifier. One row is
+ * a stat line, rows keyed by season are a chart, anything else is the ranked table. See `Answer`.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
 import {
   FILTER_FIELDS, FILTER_UI, GROUP_BY, METRICS, grainOf, naturalDir,
   type FilterField, type FilterUi, type GroupBy, type MetricId, type Query,
 } from "./query";
 import { compile, roleOf } from "./sql";
 import { boot, type Db, type Row } from "./db";
-import { PEOPLE_SQL, classify, peopleFrom, type People } from "./classify";
+import { PEOPLE_SQL, classify, peopleFrom, type Classified, type People } from "./classify";
 
 type Scalar = string | number | boolean;
 /** `search` is what the user types; `label` is what the chip shows once they have picked. */
@@ -42,13 +43,28 @@ const isEmpty = (q: Query) => !q.metric && !q.groupBy && Object.keys(q.filters).
 /**
  * ponytail: JSON in the hash. A readable `#batter=kohli&over=19` shares better and is a codec's
  * worth of code — write it the day anyone reads one of these URLs rather than clicks it.
+ *
+ * A link can be hand-edited, so nothing in it is trusted: a name the vocabulary does not have, or
+ * a chip holding the wrong kind of value, declines out loud instead of reaching the render.
  */
-const readUrl = (): Query => {
+const readUrl = (): { q: Query; bad?: string } => {
+  if (location.hash.length < 2) return { q: EMPTY };
   try {
-    if (location.hash.length < 2) return EMPTY;
-    return { ...EMPTY, ...(JSON.parse(decodeURIComponent(location.hash.slice(1))) as Query) };
+    const raw = JSON.parse(decodeURIComponent(location.hash.slice(1))) as Query;
+    const q: Query = { ...EMPTY, ...raw, filters: { ...raw.filters } };
+    const unknown = [
+      ...Object.keys(q.filters).filter((f) => !(f in FILTER_UI)),
+      ...[q.groupBy].filter((g) => g && !(g in GROUP_BY)),
+      ...[q.metric, q.having?.metric].filter((m) => m && !(m in METRICS)),
+    ];
+    if (unknown.length) return { q: EMPTY, bad: `${unknown.map((u) => `"${u}"`).join(", ")} is not in the vocabulary` };
+    const wrong = (Object.entries(q.filters) as [FilterField, unknown][])
+      .find(([f, v]) => Boolean((FILTER_UI[f] as FilterUi).many || (FILTER_UI[f] as FilterUi).pair) !== Array.isArray(v));
+    if (wrong) return { q: EMPTY, bad: `the ${wrong[0].replace(/_/g, " ")} chip holds the wrong kind of value` };
+    if (q.having && typeof q.having.min !== "number") return { q: EMPTY, bad: "the at-least chip has no number" };
+    return { q };
   } catch {
-    return EMPTY;
+    return { q: EMPTY, bad: "the link is not a question this app wrote" };
   }
 };
 // replaceState, not pushState: a number chip writes on every keystroke, and nobody wants to
@@ -109,13 +125,26 @@ const qualifierFor = (q: Query): MetricId =>
   grainOf(q) === "innings_player" ? "innings" : roleOf(q) === "bowling" ? "balls_bowled" : "balls_faced";
 
 // ── the pieces a chip is made of ──────────────────────────────────────────────────────────────
-function Chip({ name, onRemove, children }: { name: string; onRemove: () => void; children: ReactNode }) {
+/**
+ * Chips move as objects: one arriving pops in, one leaving shrinks out, and its neighbours slide
+ * into the gap rather than jumping. `layout="position"` so a chip growing a token never squashes.
+ */
+const CHIP = {
+  layout: "position",
+  initial: { opacity: 0, scale: 0.85 },
+  animate: { opacity: 1, scale: 1 },
+  exit: { opacity: 0, scale: 0.85, transition: { duration: 0.12 } },
+  transition: { type: "spring", duration: 0.3, bounce: 0.15 },
+} as const;
+const PRESS = { whileTap: { scale: 0.9 } } as const;
+
+function Chip({ name, id, onRemove, children }: { name: string; id: string; onRemove: () => void; children: ReactNode }) {
   return (
-    <span className="chip">
+    <motion.span className="chip" data-chip={id} {...CHIP}>
       <span className="chip-name">{name.replace(/_/g, " ")}</span>
       {children}
-      <button className="chip-x" onClick={onRemove} aria-label={`remove ${name.replace(/_/g, " ")} filter`}>×</button>
-    </span>
+      <motion.button className="chip-x" onClick={onRemove} aria-label={`remove ${name.replace(/_/g, " ")} filter`} {...PRESS}>×</motion.button>
+    </motion.span>
   );
 }
 
@@ -199,30 +228,66 @@ function FilterValue({ field, value, data, onChange }: {
 /** StrictMode mounts effects twice in dev, and duckdb only wants booting once. */
 let booting: Promise<Db> | null = null;
 
+/** The one real wait in the product, said step by step rather than spun. `boot` names the first two. */
+const BOOT = ["starting the database", "reading 19 seasons", "getting the chips ready"];
+
+/** One of each view, so the empty state shows what the chips can hold. Ids as in cases.ts. */
+const EXAMPLES: { text: string; view: string; q: Query }[] = [
+  { text: "Kohli against left-arm pace", view: "a stat line",
+    q: { filters: { batter: ["ba607b88"], bowler_arm: "left", bowler_kind: "pace" }, groupBy: null, metric: null } },
+  { text: "Kohli, season by season", view: "a chart",
+    q: { filters: { batter: ["ba607b88"] }, groupBy: "season", metric: null } },
+  { text: "Most sixes in 2024", view: "a ranked table",
+    q: { filters: { season: [2024] }, groupBy: "batter", metric: "sixes", limit: 10 } },
+  { text: "Chahal to left- and right-handers", view: "a split",
+    q: { filters: { bowler: ["57ee1fde"] }, groupBy: "batter_hand", metric: null } },
+];
+
+/** What the text box has to say about the question it last read. Any chip edit makes it stale. */
+type Asked = { reading: true; text: string } | ({ reading: false; text: string; taken: string[] } & Classified);
+
 export function App() {
-  const [q, setQ] = useState<Query>(readUrl);
+  const [url] = useState(readUrl);
+  const [q, setQ] = useState<Query>(url.q);
+  const [broken, setBroken] = useState(url.bad);
   const [db, setDb] = useState<Db | null>(null);
-  const [status, setStatus] = useState("starting");
+  const [status, setStatus] = useState(BOOT[0]!);
+  const [failed, setFailed] = useState<string | null>(null);
   const [data, setData] = useState<Options>({});
-  const [result, setResult] = useState<{ sql?: string; rows?: Row[]; error?: string } | null>(null);
+  /** Carries the query it answered: rows are read against that one, never the one being typed. */
+  const [result, setResult] = useState<{ q: Query; sql?: string; rows?: Row[]; error?: string } | null>(null);
   const [people, setPeople] = useState<People>({});
-  /** null until the first question is typed; then what the text box has to say about it. */
-  const [asked, setAsked] = useState<{ reading: boolean; error?: string } | null>(null);
+  const [asked, setAsked] = useState<Asked | null>(null);
+  /** A question typed while the data is still arriving runs the moment it lands. */
+  const [pending, setPending] = useState<string | null>(null);
+  const askBox = useRef<HTMLInputElement>(null);
+  const addMenu = useRef<HTMLSelectElement>(null);
+  /** The chip just added from the menu, so the keyboard lands inside it. */
+  const fresh = useRef<string | null>(null);
 
   useEffect(() => {
-    const onPop = () => setQ(readUrl());
+    const onPop = () => { const u = readUrl(); setQ(u.q); setBroken(u.bad); };
+    // "/" reaches the text box from anywhere, as on every site with a search box worth using.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || (e.target as HTMLElement).closest("input, select, textarea")) return;
+      e.preventDefault();
+      askBox.current?.focus();
+      askBox.current?.select();
+    };
     addEventListener("popstate", onPop);
-    return () => removeEventListener("popstate", onPop);
+    addEventListener("keydown", onKey);
+    return () => { removeEventListener("popstate", onPop); removeEventListener("keydown", onKey); };
   }, []);
 
   useEffect(() => {
     (booting ??= boot(setStatus))
       .then(async (ready) => {
+        setStatus(BOOT[2]!);
         setData(optionsFrom(await ready.query(OPTION_SQL)));
         setPeople(peopleFrom(await ready.query(PEOPLE_SQL)));
         setDb(ready);
       })
-      .catch((e: Error) => setStatus(`the database did not start — ${e.message}`));
+      .catch((e: Error) => setFailed(e.message));
   }, []);
 
   useEffect(() => {
@@ -233,30 +298,58 @@ export function App() {
       try {
         sql = compile(q);
       } catch (e) {
-        return live && setResult({ error: (e as Error).message });
+        return live && setResult({ q, error: (e as Error).message });
       }
       try {
         const rows = await db.query(sql);
-        if (live) setResult({ sql, rows });
+        if (live) setResult({ q, sql, rows });
       } catch (e) {
-        if (live) setResult({ sql, error: (e as Error).message });
+        if (live) setResult({ q, sql, error: (e as Error).message });
       }
     })();
     return () => { live = false; };
   }, [db, q]);
 
+  useLayoutEffect(() => {
+    if (!fresh.current) return;
+    document.querySelector<HTMLElement>(`[data-chip="${fresh.current}"] :is(select, input)`)?.focus();
+    fresh.current = null;
+  }, [q]);
+
   // Any chip edit is a new question, so whatever the text box said about the last one is stale.
-  const set = (next: Query) => { writeUrl(next); setQ(next); setAsked(null); };
+  const set = (next: Query) => { writeUrl(next); setQ(next); setAsked(null); setBroken(undefined); };
   /** Decision 14: typing replaces everything. There is no merge, so there is nothing to get wrong. */
   const ask = async (text: string) => {
     if (!text.trim()) return;
-    setAsked({ reading: true });
-    const { query, error } = await classify(text, people);
-    set(query);
-    setAsked({ reading: false, error });
+    if (!db) return setPending(text);
+    setAsked({ reading: true, text });
+    const read = await classify(text, people);
+    set(read.query);
+    setAsked({ ...read, reading: false, text, taken: [] });
   };
+  useEffect(() => {
+    if (db && pending) { setPending(null); void ask(pending); }
+  }, [db, pending]);
+  /** Decision 13: a below-bar answer is one click, not a dropped field. It keeps the other offers. */
+  const take = (key: string) => {
+    if (!asked || asked.reading) return;
+    const taken = [...asked.taken, key];
+    const next = asked.accept(taken);
+    writeUrl(next);
+    setQ(next);
+    setAsked({ ...asked, taken, maybe: asked.maybe.filter((m) => m.key !== key) });
+  };
+  const decline = (key: string) =>
+    asked && !asked.reading && setAsked({ ...asked, maybe: asked.maybe.filter((m) => m.key !== key) });
+  const retype = (text: string) => {
+    if (askBox.current) askBox.current.value = text;
+    void ask(text);
+  };
+
   const patch = (p: Partial<Query>) => set({ ...q, ...p });
   const setFilter = (f: FilterField, v: unknown) => patch({ filters: { ...q.filters, [f]: v } });
+  // A removed chip takes the focus with it, so the keyboard goes back to the menu that adds one.
+  const removing = (drop: () => void) => () => { drop(); requestAnimationFrame(() => addMenu.current?.focus()); };
   const dropFilter = (f: FilterField) => {
     const { [f]: _gone, ...rest } = q.filters;
     patch({ filters: rest });
@@ -278,6 +371,7 @@ export function App() {
     ...(q.groupBy && q.limit == null ? ["top"] : []),
   ];
   const add = (what: string) => {
+    fresh.current = what;
     if (what === "groupBy") return patch({ groupBy: "batter" });
     if (what === "metric") return setMetric(roleOf(q) === "bowling" ? "wickets" : "runs");
     if (what === "dir") return patch({ dir: q.metric && naturalDir(q.metric) === "desc" ? "asc" : "desc" });
@@ -298,83 +392,137 @@ export function App() {
     .map((f) => ({ f, spec: FILTER_UI[f] as FilterUi, v: q.filters[f] }))
     .find(({ spec, v }) => spec.splitBy && Array.isArray(v) && v.length > 1 && q.groupBy !== spec.splitBy);
 
+  const read = asked && !asked.reading ? asked : null;
+  const examples = (
+    <ul className="examples">
+      {EXAMPLES.map((x) => (
+        <li key={x.text}>
+          <motion.button onClick={() => set(x.q)} {...PRESS}>
+            {x.text}<span>{x.view}</span>
+          </motion.button>
+        </li>
+      ))}
+    </ul>
+  );
+
   return (
+    <MotionConfig reducedMotion="user">
     <main>
       <header>
         <h1>AskCric</h1>
         <p>19 seasons of the IPL. Ask in plain English, then correct any chip.</p>
       </header>
 
-      {db && (
-        <form className="ask" onSubmit={(e) => {
-          e.preventDefault();
-          void ask(new FormData(e.currentTarget).get("q") as string);
-        }}>
-          <input name="q" type="search" autoFocus autoComplete="off" aria-label="ask a question"
-                 placeholder="Kohli against left-arm pace at the death" />
-          <button type="submit" disabled={asked?.reading}>{asked?.reading ? "reading…" : "ask"}</button>
-        </form>
-      )}
-      {asked?.error && (
+      <form className="ask" onSubmit={(e) => {
+        e.preventDefault();
+        void ask(new FormData(e.currentTarget).get("q") as string);
+      }}>
+        <input ref={askBox} name="q" type="search" autoFocus autoComplete="off" aria-label="ask a question"
+               aria-keyshortcuts="/" placeholder="Kohli against left-arm pace at the death" />
+        <kbd aria-hidden>/</kbd>
+        <button type="submit" disabled={asked?.reading || pending != null}>
+          {asked?.reading ? "reading…" : "ask"}
+        </button>
+      </form>
+      {read?.error && (
         <p className="hint" role="status">
           The model could not be reached, so only the parts that need none — names, seasons, overs
           — were filled in. The chips can do the rest.
         </p>
       )}
+      {read?.unknown.map((u) => (
+        <p className="hint" role="status" key={u.word}>
+          No player is called “{u.word}”, so nobody was filtered on.{" "}
+          <button onClick={() => retype(read.text.replace(u.word, u.canonical))}>ask about {u.canonical}</button>
+        </p>
+      ))}
+
+      {!db && (
+        <section className="boot" aria-label="loading">
+          {failed ? (
+            <p className="decline" role="alert">The database did not start — {failed}. Reloading usually fixes it.</p>
+          ) : (
+            <ol role="status">
+              {BOOT.map((step, i) => {
+                const at = BOOT.indexOf(status);
+                return <li key={step} className={i < at ? "done" : i === at ? "now" : ""}>{step}</li>;
+              })}
+            </ol>
+          )}
+          <p>
+            {pending ? "Your question runs the moment the data is in." :
+              "The first visit downloads about 9MB — the database and all 19 seasons — and then every answer is instant."}
+          </p>
+        </section>
+      )}
 
       {/* The chips offer 736 batters and 19 seasons, and those lists are read out of the
           Parquet — so the builder waits for the same boot the answers do. */}
       {db && <section className="builder" aria-label="the question">
-        {(Object.keys(q.filters) as FilterField[]).map((f) => (
-          <Chip key={f} name={f} onRemove={() => dropFilter(f)}>
-            <FilterValue field={f} value={q.filters[f]} data={data} onChange={(v) => setFilter(f, v)} />
-          </Chip>
-        ))}
+        <AnimatePresence initial={false}>
+          {(Object.keys(q.filters) as FilterField[]).map((f) => (
+            <Chip key={f} id={f} name={f} onRemove={removing(() => dropFilter(f))}>
+              <FilterValue field={f} value={q.filters[f]} data={data} onChange={(v) => setFilter(f, v)} />
+            </Chip>
+          ))}
 
-        {q.groupBy && (
-          <Chip name="one row per" onRemove={() => patch({ groupBy: null, limit: null })}>
-            <Pick label="one row per" value={q.groupBy} onChange={(v) => patch({ groupBy: v as GroupBy })}
-                  options={Object.keys(GROUP_BY).map((g) => ({ value: g, label: g.replace(/_/g, " ") }))} />
-          </Chip>
-        )}
+          {q.groupBy && (
+            <Chip key="groupBy" id="groupBy" name="one row per" onRemove={removing(() => patch({ groupBy: null, limit: null }))}>
+              <Pick label="one row per" value={q.groupBy} onChange={(v) => patch({ groupBy: v as GroupBy })}
+                    options={Object.keys(GROUP_BY).map((g) => ({ value: g, label: g.replace(/_/g, " ") }))} />
+            </Chip>
+          )}
 
-        {q.metric && (
-          <Chip name="ranked by" onRemove={() => setMetric(null)}>
-            <Pick label="ranked by" value={q.metric} onChange={(v) => setMetric(v as MetricId)}
-                  options={METRIC_IDS.map((m) => ({ value: m, label: m.replace(/_/g, " ") }))} />
-          </Chip>
-        )}
+          {q.metric && (
+            <Chip key="metric" id="metric" name="ranked by" onRemove={removing(() => setMetric(null))}>
+              <Pick label="ranked by" value={q.metric} onChange={(v) => setMetric(v as MetricId)}
+                    options={METRIC_IDS.map((m) => ({ value: m, label: m.replace(/_/g, " ") }))} />
+            </Chip>
+          )}
 
-        {q.metric && q.dir && (
-          <Chip name="order" onRemove={() => patch({ dir: null })}>
-            <Pick label="order" value={q.dir} onChange={(v) => patch({ dir: v as "asc" | "desc" })}
-                  options={[{ value: "desc", label: "highest first" }, { value: "asc", label: "lowest first" }]} />
-          </Chip>
-        )}
+          {q.metric && q.dir && (
+            <Chip key="dir" id="dir" name="order" onRemove={removing(() => patch({ dir: null }))}>
+              <Pick label="order" value={q.dir} onChange={(v) => patch({ dir: v as "asc" | "desc" })}
+                    options={[{ value: "desc", label: "highest first" }, { value: "asc", label: "lowest first" }]} />
+            </Chip>
+          )}
 
-        {q.having && (
-          <Chip name="at least" onRemove={() => patch({ having: null })}>
-            <input type="number" min={1} value={q.having.min} aria-label="minimum"
-                   onChange={(e) => patch({ having: { ...q.having!, min: Math.max(1, Number(e.target.value) || 1) } })} />
-            <Pick label="qualifier" value={q.having.metric}
-                  onChange={(v) => patch({ having: { ...q.having!, metric: v as MetricId } })}
-                  options={sameGrain.map((m) => ({ value: m, label: m.replace(/_/g, " ") }))} />
-          </Chip>
-        )}
+          {q.having && (
+            <Chip key="at least" id="at least" name="at least" onRemove={removing(() => patch({ having: null }))}>
+              <input type="number" min={1} value={q.having.min} aria-label="minimum"
+                     onChange={(e) => patch({ having: { ...q.having!, min: Math.max(1, Number(e.target.value) || 1) } })} />
+              <Pick label="qualifier" value={q.having.metric}
+                    onChange={(v) => patch({ having: { ...q.having!, metric: v as MetricId } })}
+                    options={sameGrain.map((m) => ({ value: m, label: m.replace(/_/g, " ") }))} />
+            </Chip>
+          )}
 
-        {q.limit != null && (
-          <Chip name="top" onRemove={() => patch({ limit: null })}>
-            <input type="number" min={1} max={100} value={q.limit} aria-label="how many rows"
-                   onChange={(e) => patch({ limit: Math.min(100, Math.max(1, Number(e.target.value) || 1)) })} />
-          </Chip>
-        )}
+          {q.limit != null && (
+            <Chip key="top" id="top" name="top" onRemove={removing(() => patch({ limit: null }))}>
+              <input type="number" min={1} max={100} value={q.limit} aria-label="how many rows"
+                     onChange={(e) => patch({ limit: Math.min(100, Math.max(1, Number(e.target.value) || 1)) })} />
+            </Chip>
+          )}
 
-        <select className="add" value="" aria-label="add a chip" onChange={(e) => e.target.value && add(e.target.value)}>
-          <option value="">+ add…</option>
-          {unset.map((u) => <option key={u} value={u}>{u.replace(/_/g, " ")}</option>)}
-        </select>
+          {/* Decision 13: what the model was torn about opens as a chip showing its first guess. */}
+          {read?.maybe.map((m) => (
+            <motion.span key={`maybe-${m.key}`} className="chip maybe" {...CHIP}>
+              <span className="chip-name">{({ groupBy: "one row per", metric: "ranked by", dir: "order" } as Record<string, string>)[m.key] ?? m.key.replace(/_/g, " ")}</span>
+              <span>{m.label.replace(/_/g, " ")}?</span>
+              <span className="sure">{Math.round(m.confidence * 100)}% sure</span>
+              <motion.button className="use" onClick={() => take(m.key)} {...PRESS}>use</motion.button>
+              <motion.button className="chip-x" onClick={() => decline(m.key)} aria-label={`dismiss ${m.label}`} {...PRESS}>×</motion.button>
+            </motion.span>
+          ))}
 
-        {!isEmpty(q) && <button className="clear" onClick={() => set(EMPTY)}>clear</button>}
+          <motion.span key="controls" className="controls" layout="position">
+            <select ref={addMenu} className="add" value="" aria-label="add a chip" onChange={(e) => e.target.value && add(e.target.value)}>
+              <option value="">+ add…</option>
+              {unset.map((u) => <option key={u} value={u}>{u.replace(/_/g, " ")}</option>)}
+            </select>
+            {!isEmpty(q) && <button className="clear" onClick={() => set(EMPTY)}>clear</button>}
+          </motion.span>
+        </AnimatePresence>
       </section>}
 
       {pooled && (
@@ -387,20 +535,26 @@ export function App() {
         </p>
       )}
 
-      {!db && <p className="status" role="status">{status}…</p>}
+      {broken && (
+        <p className="decline" role="status">That link does not fit the vocabulary: {broken}.</p>
+      )}
 
-      {db && isEmpty(q) && asked && !asked.reading && (
-        <p className="empty">
-          Nothing in that question fits the vocabulary yet, so nothing ran. Build it out of chips
-          instead — and this is exactly the question worth telling us about.
-        </p>
+      {db && isEmpty(q) && read && (
+        <div className="empty">
+          <p>
+            Nothing in that question fits the vocabulary yet, so nothing ran. Build it out of chips
+            instead — and this is exactly the question worth telling us about. Or start from one of
+            these:
+          </p>
+          {examples}
+        </div>
       )}
 
       {db && isEmpty(q) && !asked && (
-        <p className="empty">
-          Nothing to ask yet. Add a chip — <em>batter</em>, then <em>bowler kind</em> — and the
-          answer appears as you go.
-        </p>
+        <div className="empty">
+          <p>Ask a question above, or build one out of chips. A few to start from:</p>
+          {examples}
+        </div>
       )}
 
       {result?.error && (
@@ -410,9 +564,9 @@ export function App() {
       )}
 
       {result?.rows && (
-        <Answer rows={result.rows}
-                means={q.groupBy ? `one row per ${q.groupBy.replace(/_/g, " ")}`
-                                 : "one row: everything that matched, added together"} />
+        <Answer rows={result.rows} q={result.q}
+                means={result.q.groupBy ? `one row per ${result.q.groupBy.replace(/_/g, " ")}`
+                                        : "one row: everything that matched, added together"} />
       )}
 
       {result?.sql && (
@@ -426,30 +580,195 @@ export function App() {
         Match data from <a href="https://cricsheet.org">Cricsheet</a>, under ODC-BY.
       </footer>
     </main>
+    </MotionConfig>
   );
 }
 
-function Answer({ rows, means }: { rows: Row[]; means: string }) {
-  const [first] = rows;
-  if (!first) return <p className="empty">No rows — every delivery was filtered out.</p>;
-  const columns = Object.keys(first);
+// ── the three views ───────────────────────────────────────────────────────────────────────────
+const label = (c: string) => c.replace(/_/g, " ");
+const figure = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
+
+/**
+ * What the columns of one row are. The group's key is not a statistic: a person id says nothing
+ * once `name` is beside it, and a season is the thing a row is about, not a figure to read.
+ */
+const columnsOf = (rows: Row[], q: Query) => {
+  const keys = q.groupBy ? GROUP_BY[q.groupBy].column.split(", ") : [];
+  const all = Object.keys(rows[0]!);
+  const stats = all.filter((c) => !keys.includes(c) && c !== "name");
+  const idOnly = keys.length === 1 && all.includes("name");
+  return { keys, stats, shown: idOnly ? ["name", ...stats] : all };
+};
+const cell = (v: Row[string], isKey: boolean) =>
+  v === null ? "—" : typeof v === "number" && !isKey ? figure.format(v) : show(v);
+
+/**
+ * Decision 11, and the whole of it: three `if`s on the shape of the result. The classifier never
+ * gets a say, and there is no view field on the query object to disagree with the rows.
+ */
+function Answer({ rows, q, means }: { rows: Row[]; q: Query; means: string }) {
+  if (!rows.length) return <p className="empty">No rows — every delivery was filtered out.</p>;
+  const view = rows.length === 1 ? "stat" : q.groupBy === "season" ? "chart" : "table";
   return (
-    <>
+    <motion.div key={view} className="answer" initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+                transition={{ duration: 0.15, ease: "easeOut" }}>
+      {view === "stat" ? <StatLine row={rows[0]!} q={q} />
+        : view === "chart" ? <SeasonChart rows={rows} q={q} />
+        : <Ranked rows={rows} q={q} />}
+      <p className="count">{rows.length} {rows.length === 1 ? "row" : "rows"} · {means}</p>
+    </motion.div>
+  );
+}
+
+/** One row: a player's record or a pooled figure. The ranked metric, or the first, leads. */
+function StatLine({ row, q }: { row: Row; q: Query }) {
+  const { keys, stats } = columnsOf([row], q);
+  const title = row.name ?? (keys.length ? keys.map((k) => show(row[k] ?? "—")).join(" · ") : null);
+  const lead = q.metric && stats.includes(q.metric) ? q.metric : stats[0];
+  return (
+    <section className="stat" aria-label="the answer">
+      {title != null && <h2>{show(title)}</h2>}
+      <dl>
+        {[lead!, ...stats.filter((c) => c !== lead)].map((c) => (
+          <div key={c} className={c === lead ? "lead" : ""}>
+            <dt>{label(c)}</dt>
+            <dd>{cell(row[c]!, false)}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+/** Anything else: leaderboards, comparisons, splits. A rank only when something is ranked. */
+function Ranked({ rows, q }: { rows: Row[]; q: Query }) {
+  const { keys, shown: all } = columnsOf(rows, q);
+  const ranked = q.metric && all.includes(q.metric) ? q.metric : null;
+  // What it is ranked by sits beside who is ranked, so a phone never scrolls to find it.
+  const who = all.filter((c) => keys.includes(c) || c === "name");
+  const shown = ranked ? [...who, ranked, ...all.filter((c) => !who.includes(c) && c !== ranked)] : all;
+  // Level on the metric is level in rank — 1, 2, 2, 4 — so a tie never reads as an order.
+  const rank = (i: number) => rows.findIndex((r) => r[ranked!] === rows[i]![ranked!]) + 1;
+  const head = (c: string) => (c === "name" ? label(q.groupBy === "team_innings" ? "team" : q.groupBy ?? c) : label(c));
+  const num = (c: string) => typeof rows[0]![c] === "number" && !keys.includes(c);
+  return (
+    <div className="scroll">
       <table>
         <thead>
-          <tr>{columns.map((c) => <th key={c} className={typeof first[c] === "number" ? "num" : ""}>{c.replace(/_/g, " ")}</th>)}</tr>
+          <tr>
+            {ranked && <th className="num rank">#</th>}
+            {shown.map((c) => (
+              <th key={c} className={`${num(c) ? "num" : ""}${c === ranked ? " sorted" : ""}`}
+                  aria-sort={c === ranked ? ((q.dir ?? naturalDir(ranked as MetricId)) === "asc" ? "ascending" : "descending") : undefined}>
+                {head(c)}
+              </th>
+            ))}
+          </tr>
         </thead>
         <tbody>
           {rows.map((r, i) => (
             <tr key={i}>
-              {columns.map((c) => (
-                <td key={c} className={typeof r[c] === "number" ? "num" : ""}>{r[c] === null ? "—" : show(r[c]!)}</td>
+              {ranked && <td className="num rank">{rank(i)}</td>}
+              {shown.map((c) => (
+                <td key={c} className={`${num(c) ? "num" : ""}${c === ranked ? " sorted" : ""}`}>{cell(r[c]!, keys.includes(c))}</td>
               ))}
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="count">{rows.length} {rows.length === 1 ? "row" : "rows"} · {means}</p>
-    </>
+    </div>
+  );
+}
+
+/** Round up to 1, 2 or 5 times a power of ten, so the axis reads 0 / 250 / 500 and not 0 / 243. */
+const niceStep = (max: number, ticks = 4) => {
+  const raw = max / ticks || 1;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  return ([1, 2, 5, 10].find((m) => m * p >= raw) ?? 10) * p;
+};
+
+/**
+ * Rows keyed by season: one series, so no legend — the caption names it. Inline SVG, drawn at the
+ * width it is shown so the labels stay 12px on a phone. A season with no row is a gap, not a zero.
+ * Bars morph when the question changes, which is the feedback a spinner would otherwise give.
+ */
+function SeasonChart({ rows, q }: { rows: Row[]; q: Query }) {
+  const { stats } = columnsOf(rows, q);
+  const column = q.metric && stats.includes(q.metric) ? q.metric : stats[0]!;
+  const reduce = useReducedMotion();
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(640);
+  const [hot, setHot] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const measure = () => box.current && setWidth(box.current.clientWidth);
+    measure();
+    addEventListener("resize", measure);
+    return () => removeEventListener("resize", measure);
+  }, []);
+
+  const bySeason = new Map(rows.map((r) => [Number(r.season), r[column]]));
+  const years = [...bySeason.keys()];
+  const first = Math.min(...years), last = Math.max(...years);
+  const seasons = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+  const value = (s: number) => { const v = bySeason.get(s); return typeof v === "number" ? v : null; };
+  const values = seasons.map(value).filter((v): v is number => v !== null);
+  const peak = Math.max(0, ...values);
+  const step = niceStep(peak);
+  const top = Math.max(step, Math.ceil(peak / step) * step);
+
+  const H = 240, left = 44, bottom = 24, above = 20;
+  const band = (width - left) / seasons.length;
+  const bar = Math.max(2, Math.min(24, band - 4));
+  const y = (v: number) => above + (1 - v / top) * (H - above - bottom);
+  const base = y(0);
+  // Rounded at the data end, square at the baseline.
+  const shape = (x: number, v: number) => {
+    const t = y(v), r = Math.min(4, bar / 2, base - t);
+    return `M${x},${base} V${t + r} Q${x},${t} ${x + r},${t} H${x + bar - r} Q${x + bar},${t} ${x + bar},${t + r} V${base} Z`;
+  };
+  const stride = Math.ceil(34 / band);
+  const best = seasons.find((s) => value(s) === peak);
+  const said = new Set([best, seasons.at(-1), hot === null ? undefined : seasons[hot]]);
+
+  return (
+    <figure className="chart" ref={box}>
+      <figcaption>{label(column)}, season by season</figcaption>
+      <svg width={width} height={H} role="img"
+           aria-label={`${label(column)} by season, ${first} to ${last}. Highest ${best}: ${figure.format(peak)}.`}>
+        {Array.from({ length: top / step + 1 }, (_, i) => i * step).map((t) => (
+          <g key={t}>
+            <line className="grid" x1={left} x2={width} y1={y(t)} y2={y(t)} />
+            <text className="tick" x={left - 8} y={y(t)} dy="0.32em" textAnchor="end">{figure.format(t)}</text>
+          </g>
+        ))}
+        {seasons.map((s, i) => {
+          const v = value(s);
+          const x = left + i * band + (band - bar) / 2;
+          return (
+            <g key={s} data-season={s} data-value={v ?? ""} className={hot === i ? "hot" : ""}
+               onPointerEnter={() => setHot(i)} onPointerLeave={() => setHot(null)}>
+              <rect className="hit" x={left + i * band} y={above} width={band} height={H - above} />
+              {v !== null && (
+                <motion.path className="bar" initial={{ d: shape(x, 0) }} animate={{ d: shape(x, v) }}
+                             transition={{ duration: reduce ? 0 : 0.25, ease: [0.215, 0.61, 0.355, 1] }} />
+              )}
+              {said.has(s) && (
+                <text className="value" x={x + bar / 2} y={v === null ? base - 6 : y(v) - 6} textAnchor="middle">
+                  {v === null ? "—" : figure.format(v)}
+                </text>
+              )}
+              {(i % stride === 0 || hot === i) && (
+                <text className="tick" x={x + bar / 2} y={H - 6} textAnchor="middle">{`'${String(s).slice(2)}`}</text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+      {/* Tooltips enhance, never gate: every number is here without a pointer. */}
+      <details className="numbers">
+        <summary>the numbers</summary>
+        <Ranked rows={[...rows].sort((a, b) => Number(a.season) - Number(b.season))} q={{ ...q, metric: null }} />
+      </details>
+    </figure>
   );
 }

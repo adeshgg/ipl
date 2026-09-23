@@ -31,55 +31,110 @@ const errors: string[] = [];
 page.on("pageerror", (e) => errors.push(String((e as Error).message ?? e)));
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 
-/** The whole first row, keyed by the column headings the user actually sees. */
-const firstRow = async () => {
-  await page.waitForSelector("table tbody tr", { timeout: 60_000 }).catch(async () => {
-    console.error(`\nno table appeared. The page said:\n${await page.$eval("body", (e) => e.innerText)}\n`);
+/** Waits for the selector, or prints what the page said instead and stops. */
+const wait = (sel: string) =>
+  page.waitForSelector(sel, { timeout: 60_000 }).catch(async () => {
+    console.error(`\nnothing matched ${sel}. The page said:\n${await page.$eval("body", (e) => e.innerText)}\n`);
     await browser.close();
     await server.close();
     process.exit(1);
   });
-  return page.$$eval("table", ([t]) => {
+const digits = (s: string | undefined) => s?.replace(/,/g, "");
+
+/** The stat line, keyed by the labels the user actually sees. */
+const statLine = async () => {
+  await wait(".stat dl");
+  return page.$$eval(".stat dl > div", (ds) =>
+    Object.fromEntries(ds.map((d) => [d.querySelector("dt")!.textContent!, d.querySelector("dd")!.textContent!])));
+};
+/** The ranked table's whole first row, keyed by its column headings. */
+const firstRow = async () => {
+  await wait(".answer > .scroll table tbody tr");
+  return page.$$eval(".answer > .scroll table", ([t]) => {
     const head = [...t!.querySelectorAll("thead th")].map((h) => h.textContent!);
     const cells = [...t!.querySelectorAll("tbody tr:first-child td")].map((c) => c.textContent!);
     return Object.fromEntries(head.map((h, i) => [h, cells[i]!]));
   });
 };
+const typeAndAsk = async (text: string) => {
+  await page.goto(base);
+  await wait(".ask input");
+  await page.type(".ask input", text);
+  await page.keyboard.press("Enter");
+};
 
-// ── the same question `pnpm sql` runs, all the way through the browser ───────────────────────
+// ── the three views, one each: chosen by the rows, never by the classifier ───────────────────
+// One row -> a stat line. The same question `pnpm sql` runs, all the way through the browser.
 await page.goto(base + link({ filters: { batter: [KOHLI], bowler_arm: "left", bowler_kind: "pace" } }));
-const kohli = await firstRow();
-check("Kohli vs left-arm pace matches Node", kohli.runs === "1437", `runs=${kohli.runs}, expected 1437`);
+const kohli = await statLine();
+check("one row is a stat line, and matches Node", digits(kohli.runs) === "1437" && !(await page.$(".answer table")),
+  `runs=${kohli.runs}, expected 1437`);
 check("the answer says what one row means",
   (await page.$eval(".count", (e) => e.textContent!)).includes("everything that matched"));
 
+// Rows keyed by season -> a chart, one bar per season played.
+await page.goto(base + link({ filters: { batter: [KOHLI] }, groupBy: "season" }));
+await wait(".chart svg");
+const bars = await page.$$eval(".chart path.bar", (ps) => ps.length);
+const y2016 = await page.$eval('.chart [data-season="2016"]', (g) => g.getAttribute("data-value"));
+check("rows keyed by season are a chart", bars === 19 && y2016 === "973", `${bars} bars, 2016 = ${y2016}, expected 19 and 973`);
+
+// Anything else -> the ranked table. Level on 38 sixes, Klaasen and Kohli break by name.
+await page.goto(base + link({ filters: { season: [2024] }, groupBy: "batter", metric: "sixes", limit: 10 }));
+const top = await firstRow();
+const rows = await page.$$eval(".answer > .scroll tbody tr", (r) =>
+  r.map((x) => [...x.querySelectorAll("td")].slice(0, 2).map((c) => c.textContent).join(" ")));
+check("a leaderboard is the ranked table", top["#"] === "1" && top.batter === "Abhishek Sharma" && top.sixes === "42" &&
+  rows.length === 10 && rows[1] === "2 H Klaasen" && rows[2] === "2 V Kohli",
+  `${JSON.stringify(top)}, ${rows.length} rows, then ${rows[1]} / ${rows[2]}`);
+
 // ── the same question, typed — through the real classifier, from a real browser origin ────────
-await page.goto(base);
-await page.waitForSelector(".ask input", { timeout: 60_000 });
-await page.type(".ask input", "Virat Kohli vs left-arm pacers");
-await page.keyboard.press("Enter");
-const typed = await firstRow();
-check("typing it gives the same answer", typed.runs === "1437",
+// Typed before the data is in, so it also proves the question waits rather than being dropped.
+await typeAndAsk("Virat Kohli vs left-arm pacers");
+const typed = await statLine();
+check("typing it gives the same answer", digits(typed.runs) === "1437",
   `runs=${typed.runs}${await page.$(".hint[role=status]") ? " — the model was unreachable" : ""}`);
+
+// ── what the text box declines, and what it admits it did not use ────────────────────────────
+await typeAndAsk("CSK vs MI head to head");
+await wait(".empty");
+check("a head-to-head declines instead of answering", !(await page.$(".answer")) &&
+  (await page.$eval(".empty", (e) => e.textContent!)).includes("Nothing in that question fits"));
+await typeAndAsk("Kohly vs spin");
+await page.waitForFunction(() => document.body.innerText.includes("Kohly"), { timeout: 60_000 }).catch(() => {});
+check("a misspelt name is admitted, not pooled silently",
+  (await page.$$eval(".hint", (hs) => hs.map((h) => h.textContent).join(" "))).includes("ask about Virat Kohli"));
+
+// ── a hand-edited link declines out loud instead of crashing the render ──────────────────────
+await page.goto(base + `#${encodeURIComponent(JSON.stringify({ filters: { batter: "x" }, metric: "nope" }))}`);
+await wait(".decline");
+check("a broken link declines", (await page.$eval(".decline", (e) => e.textContent!)).includes("not in the vocabulary"));
+
+// ── the keyboard path to the text box ────────────────────────────────────────────────────────
+await page.goto(base);
+await wait(".builder");
+await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+await page.keyboard.press("/");
+check('"/" reaches the text box', await page.evaluate(() => document.activeElement?.getAttribute("name") === "q"));
 
 // ── the search a person actually types ───────────────────────────────────────────────────────
 // Somebody else's chip, because a batter already chosen is correctly not offered again.
 await page.goto(base + link({ filters: { batter: [ROHIT] } }));
-await page.waitForSelector("#dl-batter option", { timeout: 60_000 });
+await wait("#dl-batter option");
 const searchable = await page.$$eval("#dl-batter option", (os) => os.map((o) => o.value));
 for (const typed of ["Virat Kohli", "Vaibhav Sooryavanshi", "Yuzvendra"])
   check(`"${typed}" is findable`, searchable.some((v) => v.toLowerCase().includes(typed.toLowerCase())));
 
 // ── two batters in one chip are pooled, say so, and can be split ─────────────────────────────
 await page.goto(base + link({ filters: { batter: [KOHLI, ROHIT] } }));
-await page.waitForSelector(".hint button", { timeout: 60_000 });
+await wait(".hint button");
 check("a pooled chip admits it", (await page.$eval(".hint", (e) => e.textContent!)).includes("added together"));
-const before = await page.$$eval("tbody tr", (r) => r.length);
+const pooledFirst = Boolean(await page.$(".stat"));
 await page.click(".hint button");
-await page.waitForFunction(() => document.querySelectorAll("tbody tr").length === 2, { timeout: 30_000 })
+await page.waitForFunction(() => document.querySelectorAll(".answer tbody tr").length === 2, { timeout: 30_000 })
   .catch(() => {});
-const after = await page.$$eval("tbody tr", (r) => r.length);
-check("splitting gives one row each", before === 1 && after === 2, `${before} row then ${after} rows`);
+const after = await page.$$eval(".answer tbody tr", (r) => r.length);
+check("splitting turns one stat line into a row each", pooledFirst && after === 2, `stat line ${pooledFirst}, then ${after} rows`);
 
 check("no console errors", errors.length === 0, errors.join(" | "));
 
