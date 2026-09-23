@@ -85,8 +85,9 @@ anticipated is the only part of this system that genuinely needs one. Everything
 into regex, gazetteers, static defaults, and `if` statements on the result shape.
 
 **11. The classifier never picks the UI.** The result's shape already determines the view — one
-row is a stat line, rows keyed by a person or team are a ranked table, rows keyed by season or
-over are a chart. Three `if`s. Asking a model is asking a question we already have the answer to.
+row is a stat line, rows keyed by season are a chart, two or three rows with no top-N are a
+comparison, anything else is a ranked table. Four `if`s (three until *What the charts pass
+added*). Asking a model is asking a question we already have the answer to.
 
 **12. The lexer runs first and owns what it can.** Names resolve through a gazetteer over the 964
 people, 15 teams and 36 venues. Seasons, over windows, batting positions, qualifier floors and
@@ -532,6 +533,45 @@ in once, and the same kind updating in place does not animate.
 would be shorter and harder to read against `pnpm sql`'s asserts), and JSON in the hash (the
 existing `ponytail:`).
 
+## What the charts pass added (2026-09-23)
+
+Asked for directly: a comparison of two batters should be a picture, not two rows of numbers.
+Decision 11 held unchanged — the view is still the shape of the result — and gained a fourth `if`.
+The views moved to `src/views.tsx`, so `app.tsx` is the chips and the state.
+
+- **Two or three rows, no top-N, is a comparison.** "Kohli vs Rohit", Ashwin against Jadeja,
+  Chahal to left- and right-handers, pace against spin. A radar gives the shape and a table gives
+  every number, with a bar per cell against the larger of the row; the table's header is the
+  legend. Each spoke runs from zero to the larger value, and outward is always "more", even for
+  economy, because flipping one spoke would make the shape lie about the number beside it. Below
+  three statistics (a team's matches and win %) there is no radar, only the table.
+- **Three is the cap**, because overlaid series past three cannot be told apart by a colour-blind
+  reader. The palette (`--s1..3` in `ui.css`) was run through the dataviz validator against both
+  schemes, all pairs. A fourth row is the ranked table.
+- **Colour follows the entity, never its rank.** The series run in the order the question named
+  them, else by key, so re-ranking Kohli and Rohit by strike rate does not repaint them.
+- **A rate by season is a line.** `rate: true` on a metric in `query.ts` (the ratios, and
+  `highest_score`) means it does not add up across rows, so bars would imply a stack that is not
+  there. Its axis hugs the values; a total's bars still start at zero.
+- **The ranked column is drawn** as a bar from zero against the leader, so first to tenth reads
+  without arithmetic. For economy the leader has the shortest bar: a length, not a score.
+- **A batter's stat line says where the runs came from**: sixes, fours, and the rest, as one
+  stacked bar. It appears wherever the row has `fours` and `sixes`, and nowhere else.
+
+**Motion.** Bars and meters grow from zero with `@starting-style` and morph with a CSS
+transition; the line wipes in with a clip; the radar grows out of its centre and morphs between
+answers with motion's `d`, since no CSS animates a path in Safari. `MotionConfig` leaves `d` alone
+under reduced motion, so the radar reads `useReducedMotion` itself. Bar scales are a `--k` custom
+property rather than an inline `transform`, so `@starting-style` stays in the same cascade as the
+rule it starts. `pnpm smoke` checks the line and the comparison, in named order, against Node.
+
+**The theme toggle, and the white flash.** The logo was `href="./"`, a full reload, and until
+`ui.css` arrived the browser painted its own white. Now `index.html` sets `color-scheme` and the
+paper colour before any stylesheet, and applies a saved theme before first paint; the logo clears
+the question in place (a modified click still opens a tab). Every token in `ui.css` is one
+`light-dark()`, so a theme is one `data-theme` attribute, which the toggle writes and remembers,
+crossfading with a view transition. `pnpm smoke` checks both.
+
 ## Build order
 
 The two unknowns that gated everything are closed, and all six steps are done. **Stop here and use
@@ -575,8 +615,9 @@ Stop after 6 and use it before deciding anything else.
 | `src/corpus.ts` | `pnpm corpus` — every field demanded or justified, and the lexer reads every question as labelled |
 | `src/sql.ts` | the query object -> one SQL string. The only place SQL is assembled |
 | `src/sqlcheck.ts` | `pnpm sql` — compiles all 61 questions and runs them against the real Parquet |
-| `src/app.tsx` | the chips, the URL, and the three views. Steps 3, 5 and 6 |
-| `src/smoke.ts` | `pnpm smoke` — drives the built app in headless Chrome: one check per view, against Node |
+| `src/app.tsx` | the chips and the URL. Steps 3 and 6 |
+| `src/views.tsx` | the four views, chosen by result shape. Step 5 and the charts pass |
+| `src/smoke.ts` | `pnpm smoke` — drives the built app in headless Chrome: a check per view, against Node |
 | `src/db.ts` | duckdb-wasm and the three Parquet files, booted once |
 | `src/ui.css`, `index.html` | the clothes. Motion is in `app.tsx`; decision 19 is step 6 |
 | `src/etl.ts` | the ETL. Its 17 reconciliation asserts are its whole test suite |

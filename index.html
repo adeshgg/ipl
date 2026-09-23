@@ -6,6 +6,17 @@
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#127951;</text></svg>" />
     <title>AskCric — 19 seasons of the IPL, one question at a time</title>
     <meta name="description" content="Ask questions about 19 seasons of the IPL. One text box instead of twenty filtered pages." />
+    <meta name="color-scheme" content="light dark" />
+    <!-- Before any stylesheet or script: the saved theme, and the paper it paints on. Without these
+         the browser shows its own white until ui.css arrives. The two colours are --bg in ui.css. -->
+    <script>
+      try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
+    </script>
+    <style>
+      html { color-scheme: light dark; background: light-dark(#fafaf8, #0d0e10); }
+      html[data-theme="light"] { color-scheme: light; }
+      html[data-theme="dark"] { color-scheme: dark; }
+    </style>
   </head>
   <body>
     <div id="root"></div>
