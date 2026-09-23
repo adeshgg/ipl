@@ -1,19 +1,52 @@
 /*
- * Decision 19. Motion lives in app.tsx (motion.dev, behind MotionConfig's reduced-motion switch);
- * what is here is the rest: real focus states, 44px targets on touch, tabular numbers so a table
- * does not jitter, and steps of honest text where a spinner would otherwise go.
+ * Decision 19. The page is a drawing sheet: two rails bound one column from the top of the page to
+ * the bottom, a full-width rule opens each section, a crosshair marks where they meet, and the
+ * gutters carry the sheet number. Every line is a border or a pseudo-element here, so the markup
+ * stays a list of sections.
+ *
+ * Chip motion lives in app.tsx (motion.dev, behind MotionConfig's reduced-motion switch). What is
+ * here is the rest: real focus states, 44px targets on touch, tabular numbers so a table does not
+ * jitter, reserved space so nothing jumps when the data lands, and steps of honest text where a
+ * spinner would otherwise go.
  */
 :root {
   color-scheme: dark;
-  --bg: #0f1115;
-  --panel: #171a21;
-  --line: #262b36;
-  --ink: #d8dee9;
-  --dim: #8b94a6;
-  --accent: #88c0d0;
-  --good: #a3be8c;
-  --warn: #ebcb8b;
-  --radius: 8px;
+  --bg: #0d0e10;
+  --panel: #131417;
+  --raised: #1a1b1f;
+  --line: #222328;
+  --line-strong: #3a3c43;
+  --ink: #ececee;
+  --dim: #8b8c93;
+  --faint: #5d5e66;
+  --accent: #8e95ff;
+  --accent-soft: rgb(142 149 255 / 0.14);
+  --warn: #e6b566;
+
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --col: 66rem;
+  --gutter: 1rem;
+  --inset: clamp(1rem, 5vw, 5rem);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --radius: 6px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #fafaf8;
+    --panel: #ffffff;
+    --raised: #f2f2ef;
+    --line: #e4e3df;
+    --line-strong: #c3c2bc;
+    --ink: #17181b;
+    --dim: #696a70;
+    --faint: #9e9fa4;
+    --accent: #4b52d6;
+    --accent-soft: rgb(75 82 214 / 0.1);
+    --warn: #9a6200;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -22,51 +55,187 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 16px/1.6 var(--sans);
   -webkit-font-smoothing: antialiased;
 }
 
-main { max-width: 64rem; margin: 0 auto; padding: 3rem 1rem 4rem; }
+/* ── the sheet ─────────────────────────────────────────────────────────────────────────────── */
+.page { display: flex; flex-direction: column; min-height: 100dvh; overflow-x: clip; }
 
-header h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.01em; color: var(--accent); }
-header p { margin: 0.25rem 0 2rem; color: var(--dim); }
+.sheet { position: relative; border-top: 1px solid var(--line); }
+.sheet:first-child { border-top: 0; }
+/* The footer takes what is left, so the rails run to the bottom of a short page too. */
+.page > footer { flex: 1; }
 
-/* ── the text box ──────────────────────────────────────────────────────────────────────────── */
-.ask { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; }
-.ask kbd {
-  align-self: center;
-  margin-left: -2.5rem;
-  width: 1.5rem;
-  text-align: center;
-  color: var(--dim);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  font: 0.75rem/1.25rem ui-monospace, SFMono-Regular, Menlo, monospace;
-  pointer-events: none;
-  transition: opacity 150ms ease;
+.col {
+  position: relative;
+  width: min(var(--col), 100% - 2 * var(--gutter));
+  margin: 0 auto;
+  padding: 4.5rem var(--inset);
+  border-inline: 1px solid var(--line);
 }
-.ask:focus-within kbd { opacity: 0; }
-.ask input {
-  flex: 1;
-  padding: 0.625rem 0.875rem;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-.ask button { padding: 0 1rem; color: var(--bg); background: var(--accent); font-weight: 500; }
-.ask button:disabled { opacity: 0.6; cursor: default; }
 
-/* ── the builder ───────────────────────────────────────────────────────────────────────────── */
-.builder {
+/* A crosshair where each rule meets a rail. */
+.sheet + .sheet::before, .sheet + .sheet::after {
+  content: "";
+  position: absolute;
+  top: -5px;
+  width: 9px;
+  height: 9px;
+  left: calc(max(var(--gutter), (100% - var(--col)) / 2) - 4px);
+  background:
+    linear-gradient(var(--line-strong), var(--line-strong)) center / 1px 100% no-repeat,
+    linear-gradient(var(--line-strong), var(--line-strong)) center / 100% 1px no-repeat;
+}
+.sheet + .sheet::after { left: auto; right: calc(max(var(--gutter), (100% - var(--col)) / 2) - 4px); }
+
+/* The sheet number in the left gutter, with a tick running to the rail; its name, turned, on the right. */
+.col[data-n]::before, .col[data-n]::after {
+  position: absolute;
+  top: 4.5rem;
+  font: italic 0.8125rem/1.25rem var(--mono);
+  letter-spacing: 0.08em;
+}
+.col[data-n]::before {
+  content: attr(data-n);
+  right: 100%;
+  padding-right: 2.75rem;
+  color: var(--accent);
+  background: linear-gradient(var(--accent), var(--accent)) right center / 1.5rem 1px no-repeat;
+}
+.col[data-n]::after {
+  content: attr(data-n) "  " attr(data-name);
+  left: calc(100% + 1.75rem);
+  writing-mode: vertical-rl;
+  text-transform: uppercase;
+  letter-spacing: 0.3em;
+  color: var(--faint);
+  white-space: pre;
+}
+/* The gutters only exist once there is room outside the column for them. */
+@media (max-width: 76rem) {
+  .col[data-n]::before, .col[data-n]::after { display: none; }
+}
+
+.masthead {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.75rem;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  justify-content: space-between;
+  padding-block: 1.75rem;
 }
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 1.125rem;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+/* A ball on a length: the one piece of cricket in the chrome. */
+.mark {
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 135% 50%, transparent 58%, var(--bg) 59% 66%, transparent 67%),
+    radial-gradient(circle at -35% 50%, transparent 58%, var(--bg) 59% 66%, transparent 67%),
+    var(--ink);
+}
+.meta { font: 0.8125rem var(--mono); color: var(--dim); letter-spacing: 0.04em; }
+
+/* ── type ──────────────────────────────────────────────────────────────────────────────────── */
+.eyebrow, .tag, .count, .chip-name, th, dt, figcaption, summary, .examples span {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin: 0 0 1.5rem;
+  letter-spacing: 0.24em;
+}
+.eyebrow::before {
+  content: "";
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border: 1px solid currentColor;
+  rotate: 45deg;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(2.25rem, 1rem + 4.6vw, 4.5rem);
+  line-height: 1.02;
+  letter-spacing: -0.045em;
+  font-weight: 700;
+  text-wrap: balance;
+}
+h1 span { color: var(--faint); font-weight: 500; }
+.lede { margin: 1.5rem 0 2.5rem; max-width: 36rem; color: var(--dim); font-size: 1.125rem; text-wrap: pretty; }
+
+/* ── the instrument: the text box and the chips, one bordered block ───────────────────────── */
+.ask, .chips { display: flex; border: 1px solid var(--line); background: var(--panel); }
+.ask { border-bottom: 0; }
+
+.tag { flex: none; width: 5.5rem; padding-top: 0.125rem; }
+
+.field { flex: 1; display: flex; align-items: center; min-width: 0; padding: 0 1rem 0 1.25rem; cursor: text; }
+.field .tag { padding-top: 0; }
+.field input {
+  flex: 1;
+  min-width: 0;
+  height: 3.75rem;
+  padding: 0;
+  font-size: 1.0625rem;
+  outline: none;
+}
+.field input::placeholder { color: var(--faint); }
+.field input::-webkit-search-cancel-button { display: none; }
+.field:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
+
+kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.375rem;
+  height: 1.375rem;
+  padding: 0 0.25rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  font: 0.6875rem var(--mono);
+  color: var(--dim);
+}
+.field kbd { transition: opacity 150ms ease; }
+.field:focus-within kbd { opacity: 0; }
+
+/* Fixed width, so "Reading…" replacing "Ask" moves nothing. */
+.ask button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  width: 9rem;
+  border-radius: 0;
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 500;
+  font-size: 1.0625rem;
+}
+.ask button kbd { border-color: currentColor; color: inherit; opacity: 0.6; }
+.ask button:disabled { cursor: default; background: var(--line-strong); }
+
+.chips { align-items: flex-start; padding: 1rem 1rem 1rem 1.25rem; min-height: 4.25rem; }
+.chips > .tag { line-height: 2.25rem; padding: 0; }
+/* The same height as a row of chips, so the builder replacing it moves nothing. */
+.waiting { color: var(--faint); line-height: 2.25rem; }
+
+.builder { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; }
 
 .chip {
   display: inline-flex;
@@ -74,29 +243,30 @@ header p { margin: 0.25rem 0 2rem; color: var(--dim); }
   max-width: 100%;
   align-items: center;
   gap: 0.375rem;
-  padding: 0.25rem 0.25rem 0.25rem 0.625rem;
-  background: var(--bg);
+  padding: 0.1875rem 0.1875rem 0.1875rem 0.75rem;
+  background: var(--raised);
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
-.chip-name { color: var(--dim); font-size: 0.8125rem; text-transform: lowercase; }
+.chip-name { font-size: 0.6875rem; letter-spacing: 0.1em; }
 .chip-to { color: var(--dim); font-size: 0.8125rem; }
 
 .controls { display: inline-flex; flex: 1; align-items: center; gap: 0.5rem; }
 
 /* An offer, not a fact: the model's first guess under the bar, one click from being a chip. */
-.chip.maybe { border-style: dashed; border-color: var(--warn); }
-.chip.maybe .sure { color: var(--dim); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.chip.maybe { border-style: dashed; border-color: var(--accent); background: var(--accent-soft); }
+.chip.maybe .sure { color: var(--dim); font: 0.75rem var(--mono); font-variant-numeric: tabular-nums; }
 .chip .use { color: var(--accent); font-size: 0.875rem; }
 
 .token {
   display: inline-flex;
   white-space: nowrap;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.125rem 0.125rem 0.125rem 0.5rem;
-  background: var(--panel);
-  border-radius: 6px;
+  gap: 0.125rem;
+  padding: 0 0 0 0.5rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
   font-size: 0.875rem;
 }
 
@@ -107,30 +277,48 @@ select, input, button {
   color: inherit;
   background: transparent;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   padding: 0.25rem 0.375rem;
   min-height: 1.75rem;
 }
-select { appearance: none; padding-right: 1.25rem;
+select {
+  appearance: none;
+  padding-right: 1.25rem;
   background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%),
                     linear-gradient(135deg, var(--dim) 50%, transparent 50%);
   background-position: right 0.55rem center, right 0.3rem center;
-  background-size: 5px 5px, 5px 5px;
+  background-size: 4px 4px, 4px 4px;
   background-repeat: no-repeat;
 }
 option { background: var(--panel); color: var(--ink); }
-input[type="number"] { width: 5rem; font-variant-numeric: tabular-nums; }
+input[type="number"] { width: 4.5rem; font-variant-numeric: tabular-nums; }
 .chip input[list] { width: 9rem; min-width: 0; }
+.chip input::placeholder { color: var(--faint); }
 
 button { cursor: pointer; }
-.chip-x, .token button { color: var(--dim); padding: 0.125rem 0.375rem; }
-.add { color: var(--accent); }
+.chip-x, .token button { color: var(--faint); padding: 0.125rem 0.4375rem; }
+.add {
+  color: var(--accent);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  padding: 0.25rem 1.5rem 0.25rem 0.75rem;
+  min-height: 2.25rem;
+  background-position: right 0.8rem center, right 0.55rem center;
+}
 .clear { color: var(--dim); margin-left: auto; }
 
-@media (hover: hover) {
+/* Pressing anything gives a little: fast in, and none at all under reduced motion (below). */
+button { transition: transform 120ms var(--ease-out), background-color 150ms ease, color 150ms ease; }
+button:active:not(:disabled) { transform: scale(0.97); }
+
+@media (hover: hover) and (pointer: fine) {
   .chip-x:hover, .token button:hover { color: var(--warn); background: var(--line); }
-  .clear:hover, .add:hover, .chip .use:hover { background: var(--line); }
-  .examples button:hover { border-color: var(--accent); }
+  .clear:hover, .chip .use:hover { background: var(--line); }
+  .add:hover { border-color: var(--accent); }
+  .ask button:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 86%, var(--bg)); }
+  .examples button:hover { background: var(--panel); }
+  .examples button:hover span { color: var(--accent); }
+  tbody tr:hover td { background: var(--panel); }
 }
 /* A chip is the primary interaction surface, so on touch every target clears 44px. */
 @media (pointer: coarse) {
@@ -139,93 +327,176 @@ button { cursor: pointer; }
 }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.field input:focus-visible { outline: none; }
 
-/* ── the states ────────────────────────────────────────────────────────────────────────────── */
-.status, .empty, .decline, .count {
-  margin: 2rem 0 0;
-  color: var(--dim);
-}
-.status { color: var(--accent); }
-.hint { margin: 0.75rem 0 0; font-size: 0.875rem; }
-.hint button { color: var(--accent); text-decoration: underline; padding: 0.125rem 0.25rem; }
-.decline { color: var(--warn); }
-.empty p { margin: 0; }
-.empty em { color: var(--ink); font-style: normal; }
+/* ── sheet 02: the answer and everything said about it ────────────────────────────────────── */
+/* Space held for an answer, so boot, the examples and a result swap without the footer jumping. */
+.answer-sheet .col { min-height: 34rem; }
 
-.boot { margin-top: 2rem; color: var(--dim); }
-.boot ol { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: 0.5rem; }
-.boot li { display: flex; align-items: center; gap: 0.625rem; transition: color 200ms ease; }
+.hint, .decline { margin: 0 0 1rem; padding-left: 0.875rem; border-left: 2px solid var(--line-strong); color: var(--dim); font-size: 0.9375rem; }
+.hint button { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; padding: 0.125rem 0.25rem; }
+.decline { color: var(--warn); border-color: var(--warn); }
+
+.boot { color: var(--dim); }
+.boot ol { list-style: none; margin: 0 0 1.25rem; padding: 0; display: grid; gap: 0.625rem; font: 0.875rem var(--mono); }
+.boot li { display: flex; align-items: center; gap: 0.75rem; color: var(--faint); transition: color 200ms ease; }
 .boot li::before {
-  content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%;
-  border: 1px solid var(--line); transition: background-color 200ms ease, border-color 200ms ease;
+  content: "";
+  width: 0.4375rem;
+  height: 0.4375rem;
+  rotate: 45deg;
+  border: 1px solid var(--line-strong);
+  transition: background-color 200ms ease, border-color 200ms ease;
 }
 .boot li.now { color: var(--ink); }
 .boot li.now::before { border-color: var(--accent); }
-.boot li.done::before { background: var(--good); border-color: var(--good); }
-.boot p { margin: 0; font-size: 0.875rem; }
+.boot li.done { color: var(--dim); }
+.boot li.done::before { background: var(--accent); border-color: var(--accent); }
+.boot p { margin: 0; font-size: 0.875rem; max-width: 34rem; }
 
-.examples {
-  list-style: none; margin: 1rem 0 0; padding: 0;
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.5rem;
+.empty > p { margin: 0 0 1.5rem; color: var(--dim); max-width: 40rem; }
+
+/* The hairline grid: the grid draws its top and left edge, each cell its right and bottom, so a
+   short last row simply ends instead of leaving a filled gap. */
+.examples, .stat dl {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
 }
+.examples li, .stat dl > div { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.examples { grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); }
+.examples li { display: flex; }
 .examples button {
-  width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 0.125rem;
-  padding: 0.75rem 0.875rem; text-align: left;
-  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
-  transition: border-color 150ms ease;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 1.25rem;
+  border-radius: 0;
+  text-align: left;
+  font-size: 1.0625rem;
+  line-height: 1.35;
 }
-.examples button span { color: var(--dim); font-size: 0.8125rem; }
+.examples button:active:not(:disabled) { transform: none; background: var(--raised); }
+.examples span { font-size: 0.6875rem; transition: color 150ms ease; }
 
-/* ── the answer: a stat line, a chart, or the ranked table ────────────────────────────────── */
-.answer { margin-top: 2rem; }
+/* A new kind of answer arrives once, quickly; the same kind updating in place does not animate. */
+.answer { animation: arrive 220ms var(--ease-out); }
+@keyframes arrive { from { opacity: 0; translate: 0 4px; } }
 
-.stat h2 { margin: 0 0 1rem; font-size: 1.125rem; font-weight: 500; }
-.stat dl { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1rem 2rem; margin: 0; }
-.stat dt { color: var(--dim); font-size: 0.8125rem; }
-.stat dd { margin: 0; font-size: 1.5rem; font-weight: 600; line-height: 1.2; }
-/* Big standalone figures keep proportional digits; tabular is for columns. */
-.stat .lead dd { font-size: 3rem; letter-spacing: -0.02em; color: var(--good); }
+/* What one row means, set on the eyebrow's line at the right, where the sheet's title already is. */
+.answer-sheet .eyebrow, .count { line-height: 1.25rem; }
+.count { position: absolute; top: 4.5rem; right: var(--inset); margin: 0; font-variant-numeric: tabular-nums; }
 
+.stat h2 { margin: 0 0 1.25rem; font-size: 1.5rem; font-weight: 600; letter-spacing: -0.02em; }
+.stat dl { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); }
+.stat dl > div { padding: 1.125rem 1.25rem 1.25rem; }
+.stat dt { font-size: 0.6875rem; }
+.stat dd { margin: 0.5rem 0 0; font-size: 1.75rem; font-weight: 600; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+/* The figure asked for leads: two cells wide, and the only colour on the page. */
+.stat .lead { grid-column: span 2; }
+.stat .lead dd { font-size: clamp(3rem, 2rem + 4vw, 4.5rem); letter-spacing: -0.045em; color: var(--accent); }
+
+/* ── the chart: HTML in a grid, one column per season ─────────────────────────────────────── */
 .chart { margin: 0; }
-.chart figcaption { color: var(--dim); font-size: 0.8125rem; margin-bottom: 0.5rem; }
-.chart svg { display: block; overflow: visible; }
-.chart .grid { stroke: var(--line); stroke-width: 1; }
-.chart .tick { fill: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
-.chart .value { fill: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; }
-.chart .hit { fill: transparent; }
-.chart .bar { fill: var(--accent); transition: fill 150ms ease; }
-.chart .hot .bar { fill: #b5dbe5; }
-.numbers { margin-top: 0.75rem; }
-.numbers summary { color: var(--dim); font-size: 0.8125rem; cursor: pointer; }
+.chart figcaption { margin-bottom: 2rem; }
+.plot { position: relative; height: 16rem; margin-left: 2.75rem; container-type: inline-size; }
+.tick {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px solid var(--line);
+}
+.tick, .year, .value { font: 0.75rem var(--mono); font-variant-numeric: tabular-nums; }
+.tick { color: var(--faint); text-indent: -2.75rem; line-height: 0; }
+.bars { position: absolute; inset: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin: 0; padding: 0; list-style: none; }
+.bars li { position: relative; }
+.bar {
+  position: absolute;
+  inset: 0;
+  width: min(1.25rem, 64%);
+  margin: 0 auto;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+  transform-origin: bottom;
+  transition: transform 320ms var(--ease-out), opacity 150ms ease;
+}
+@starting-style { .bar { transform: scaleY(0); } }
+.value {
+  position: absolute;
+  left: 50%;
+  translate: -50% -0.375rem;
+  color: var(--ink);
+  font-weight: 400;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.said .value { opacity: 1; }
+.year { position: absolute; top: calc(100% + 0.5rem); left: 50%; translate: -50%; color: var(--faint); }
+@container (max-width: 34rem) {
+  .bars li:nth-child(even) .year { visibility: hidden; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .bars:hover .bar { opacity: 0.45; }
+  .bars li:hover .bar { opacity: 1; }
+  .bars li:hover .value { opacity: 1; }
+  .bars:hover li.said:not(:hover) .value { opacity: 0; }
+  .bars li:hover .year { visibility: visible; color: var(--ink); }
+}
+.numbers { margin-top: 3rem; }
 
-.scroll { overflow-x: auto; }
+summary { cursor: pointer; width: fit-content; }
+summary:hover { color: var(--ink); }
+
+/* ── the ranked table ──────────────────────────────────────────────────────────────────────── */
+.scroll { overflow-x: auto; border-top: 1px solid var(--line); }
 table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
-th, td { padding: 0.5rem 0.75rem; text-align: left; border-bottom: 1px solid var(--line); }
-th { color: var(--dim); font-weight: 500; font-size: 0.8125rem; white-space: nowrap; }
+th, td { padding: 0.75rem 0.875rem; text-align: left; border-bottom: 1px solid var(--line); }
+th { font-size: 0.6875rem; font-weight: 400; white-space: nowrap; }
+td { transition: background-color 150ms ease; }
 /* Ranked numbers change every keystroke; tabular figures keep the columns from shifting. */
 .num { text-align: right; font-variant-numeric: tabular-nums; }
-.rank { color: var(--dim); width: 2.5rem; }
+.rank { width: 3rem; color: var(--faint); font-family: var(--mono); font-size: 0.8125rem; }
 th.sorted { color: var(--ink); }
-td.sorted { color: var(--good); }
-tbody tr:last-child td { border-bottom: 0; }
-.count { margin-top: 0.75rem; font-size: 0.8125rem; }
+td.sorted { color: var(--accent); font-weight: 500; }
+.numbers .scroll { margin-top: 1rem; }
 
-.sql { margin-top: 2rem; }
-.sql summary { color: var(--dim); font-size: 0.8125rem; cursor: pointer; }
+.sql { margin-top: 3rem; }
 .sql pre {
-  margin: 0.75rem 0 0;
-  padding: 0.75rem;
+  margin: 1rem 0 0;
+  padding: 1rem 1.25rem;
   overflow-x: auto;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  font: 0.8125rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 0.8125rem/1.7 var(--mono);
+  color: var(--dim);
   white-space: pre-wrap;
 }
 
-footer { margin-top: 4rem; color: var(--dim); font-size: 0.8125rem; }
-a { color: var(--accent); }
+footer .col { padding-block: 2rem; color: var(--faint); font-size: 0.8125rem; }
+a { color: var(--accent); text-underline-offset: 3px; }
+
+/* ── a phone ───────────────────────────────────────────────────────────────────────────────── */
+@media (max-width: 40rem) {
+  .col { padding-block: 2.75rem; }
+  .count { position: static; margin: -0.5rem 0 1.25rem; }
+  .masthead { padding-block: 1.25rem; }
+  .tag { display: none; }
+  .field { padding-left: 1rem; }
+  .field kbd { display: none; }
+  .ask button { width: 5.5rem; }
+  .ask button kbd { display: none; }
+  .chips { padding: 0.75rem; }
+  .stat .lead { grid-column: 1 / -1; }
+}
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  button:active:not(:disabled) { transform: none; }
 }

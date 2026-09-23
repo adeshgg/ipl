@@ -74,10 +74,17 @@ check("the answer says what one row means",
 
 // Rows keyed by season -> a chart, one bar per season played.
 await page.goto(base + link({ filters: { batter: [KOHLI] }, groupBy: "season" }));
-await wait(".chart svg");
-const bars = await page.$$eval(".chart path.bar", (ps) => ps.length);
+await wait(".chart .bar");
+const bars = await page.$$eval(".chart .bar", (ps) => ps.length);
 const y2016 = await page.$eval('.chart [data-season="2016"]', (g) => g.getAttribute("data-value"));
 check("rows keyed by season are a chart", bars === 19 && y2016 === "973", `${bars} bars, 2016 = ${y2016}, expected 19 and 973`);
+// Drawn, not just labelled: once the bars have grown, the tallest one on screen is 2016's. An SVG
+// drawn at a stale width once kept the right data-value on bars that stood over the wrong season.
+await new Promise((r) => setTimeout(r, 600));
+const tallest = await page.$$eval(".chart .bar", (bs) => bs
+  .map((b) => ({ season: b.closest("li")!.dataset.season, h: b.getBoundingClientRect().height }))
+  .sort((a, b) => b.h - a.h)[0]!.season);
+check("the tallest bar stands over its season", tallest === "2016", `tallest bar is over ${tallest}`);
 
 // Anything else -> the ranked table. Level on 38 sixes, Klaasen and Kohli break by name.
 await page.goto(base + link({ filters: { season: [2024] }, groupBy: "batter", metric: "sixes", limit: 10 }));
@@ -97,9 +104,11 @@ check("typing it gives the same answer", digits(typed.runs) === "1437",
 
 // ── what the text box declines, and what it admits it did not use ────────────────────────────
 await typeAndAsk("CSK vs MI head to head");
-await wait(".empty");
+// The examples are already on an empty page, so wait for what they say once the question is read.
+await page.waitForFunction(() => document.querySelector(".empty")?.textContent?.includes("Nothing in that question fits"),
+  { timeout: 60_000 }).catch(() => {});
 check("a head-to-head declines instead of answering", !(await page.$(".answer")) &&
-  (await page.$eval(".empty", (e) => e.textContent!)).includes("Nothing in that question fits"));
+  Boolean(await page.$eval(".empty", (e) => e.textContent!.includes("Nothing in that question fits")).catch(() => false)));
 await typeAndAsk("Kohly vs spin");
 await page.waitForFunction(() => document.body.innerText.includes("Kohly"), { timeout: 60_000 }).catch(() => {});
 check("a misspelt name is admitted, not pooled silently",
