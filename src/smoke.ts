@@ -124,20 +124,33 @@ check("two named rows are a comparison, in the order they were named",
 await wait(".compare ~ .chart .dot");
 check("a comparison draws its seasons underneath", (await page.$$(".compare ~ .chart .line path")).length === 2);
 
-// Past three named players, a panel each on one scale, not a fourth colour and not a table.
-const FIVE = [KOHLI, ROHIT, "4a8a2e3b", "dcce6f09", "1dc12ab9"];
-await open(base + link({ filters: { batter: FIVE }, groupBy: "batter", metric: "strike_rate", bySeason: true }));
+// Up to five named players share one chart, a colour each, in the order they were named.
+const SIX = [KOHLI, ROHIT, "4a8a2e3b", "dcce6f09", "1dc12ab9", "c4487b84"];
+await open(base + link({ filters: { batter: SIX.slice(0, 5) }, groupBy: "batter", metric: "strike_rate", bySeason: true }));
+await wait(".chart.is-many .dot");
+const five = await page.$$eval(".chart.is-many .line path", (ps) => ps.map((p) => p.getAttribute("data-s")));
+const fiveKey = await page.$$eval(".chart .key span", (ss) => ss.map((x) => x.textContent));
+check("five batters by season are five lines, a colour each, in the order they were named",
+  five.join() === "0,1,2,3,4" && fiveKey.join() === "V Kohli,RG Sharma,MS Dhoni,DA Warner,SK Raina",
+  `lines ${five.join()}, key ${fiveKey.join(" / ")}`);
+await open(base + link({ filters: { batter: SIX.slice(0, 5) }, groupBy: "batter", metric: null }));
+await wait(".compare .radar .series");
+check("five named batters are one radar with five shapes",
+  (await page.$$(".radar .series[data-s]")).length === 5 && !(await page.$(".compare.is-panels")));
+
+// Past five, a panel each on one scale, not a sixth colour and not a table.
+await open(base + link({ filters: { batter: SIX }, groupBy: "batter", metric: "strike_rate", bySeason: true }));
 await wait(".chart.is-panels .panel .dot");
 const panels = await page.$$eval(".chart.is-panels .panel", (ps) => ps.map((p) => p.querySelector("h4")!.textContent));
 const own = await page.$$eval(".chart.is-panels .panel .line path:not(.ghost)", (ps) => ps.length);
 const k16 = await page.$eval('.chart.is-panels .panel [data-season="2016"]', (g) => g.getAttribute("data-value"));
-check("five batters by season are five panels, in the order they were named",
-  panels.join() === "V Kohli,RG Sharma,MS Dhoni,DA Warner,SK Raina" && own === 5 && k16 === "152.03",
+check("six batters by season are six panels, in the order they were named",
+  panels.join() === "V Kohli,RG Sharma,MS Dhoni,DA Warner,SK Raina,AB de Villiers" && own === 6 && k16 === "152.03",
   `${panels.join(" / ")}, ${own} lines, Kohli 2016 ${k16}`);
-await open(base + link({ filters: { batter: FIVE.slice(0, 4) }, groupBy: "batter", metric: null }));
+await open(base + link({ filters: { batter: SIX }, groupBy: "batter", metric: null }));
 await wait(".compare.is-panels .radar .series");
-check("four named batters are a comparison with a radar each",
-  (await page.$$(".radars .radar")).length === 4 && (await page.$$(".versus thead th.name")).length === 4);
+check("six named batters are a comparison with a radar each",
+  (await page.$$(".radars .radar")).length === 6 && (await page.$$(".versus thead th.name")).length === 6);
 
 // A head-to-head is a pie of the matches, leading its numbers: 20 to CSK, 21 to MI, no washouts.
 await open(base + link({ filters: { team: ["Chennai Super Kings"], opponent: ["Mumbai Indians"] } }));
@@ -151,6 +164,12 @@ await open(base + link({ groupBy: "player_innings", metric: "runs", limit: 10, h
 await wait(".hbars li");
 const record = await page.$$eval(".hbars li", (ls) => ls.map((l) => `${l.querySelector(".who")!.firstChild!.textContent} ${l.querySelector("b")!.textContent}`));
 check("the highest scores are bars, Gayle's 175 first", record.length === 10 && record[0] === "CH Gayle 175", record[0]);
+// Reported: "v Royal Challengers Bengaluru · 2…" — a long opponent must give way before the season.
+const clipped = await page.$$eval(".hbars .who", (ws) => ws.filter((w) => {
+  const when = w.querySelector(".when")?.getBoundingClientRect();
+  return when && when.right > w.getBoundingClientRect().right + 0.5;
+}).map((w) => w.textContent));
+check("every record innings shows its season", clipped.length === 0, clipped.join(" / "));
 await open(base + link({ groupBy: "batter", metric: "runs", bySeason: true, limit: 1 }));
 await wait(".hbars li");
 const caps = await page.$$eval(".hbars li", (ls) => ls.map((l) => l.textContent!));

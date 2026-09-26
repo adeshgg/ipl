@@ -746,6 +746,21 @@ rows, and each gained a picture.
 side", and `app.tsx` asks it before fetching the seasons it draws underneath. `pnpm smoke` checks
 the pie, five panels in named order, four radars, the record innings and each season's leader.
 
+## Five colours, and the year in a record innings (2026-09-27)
+
+- **Five series share one chart before it becomes panels.** Three was the cap because three was
+  all that had been validated, not because the views could not draw more: every series was already
+  `data-s={i}`, and the palette ended. `--s4` (wine) and `--s5` (purple) were found by searching
+  OKLCH against the first three with the dataviz validator, all pairs, both schemes: worst
+  colour-blind ΔE 9.2 light / 9.4 dark (the orange–green pair it already had), normal vision 18.3 /
+  16.5. Yellow, the obvious fourth, sits on the orange for a deuteranope. Six named players are
+  six panels, as four were before. Four or five rows the chips did not name are still the ranked
+  table: `comparable` keeps "two or three of anything", which is a question about ranking, not
+  about colours. With four or five columns of numbers the radar goes above the table, not beside it.
+- **A long opponent gives way before the season.** "BB McCullum v Royal Challengers Bengaluru ·
+  2…" hid the one thing the row needed. The opponent truncates and carries its full name as a
+  `title`; the season never does. `pnpm smoke` checks every record innings shows its season.
+
 ## Build order
 
 The two unknowns that gated everything are closed, and all six steps are done. **Stop here and use

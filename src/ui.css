@@ -26,11 +26,15 @@
   --accent-soft: light-dark(rgb(75 82 214 / 0.1), rgb(142 149 255 / 0.14));
   --warn: light-dark(#9a6200, #e6b566);
   /* Series, in fixed order: identity, never rank. Validated as a set against --bg in both schemes
-     (dataviz validate_palette.js, all pairs, colour-blind ΔE ≥ 9); three is the cap, see views.tsx.
-     The light --s3 is under 3:1 on the paper, which is why every series sits beside its number. */
+     (dataviz validate_palette.js, all pairs, colour-blind ΔE ≥ 9, normal vision ≥ 16); five is the
+     cap, see views.tsx. The fourth is wine and not yellow because yellow sits on the orange for a
+     deuteranope. The light --s3 is under 3:1 on the paper, which is why every series sits beside
+     its number. */
   --s1: light-dark(#4b52d6, #7f86fb);
   --s2: light-dark(#eb6834, #d95926);
   --s3: light-dark(#1baf7a, #199e70);
+  --s4: light-dark(#883352, #984260);
+  --s5: light-dark(#a679c6, #933cc7);
 
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -518,6 +522,8 @@ button:active:not(:disabled) { transform: scale(0.97); }
 [data-s="0"] { --c: var(--s1); }
 [data-s="1"] { --c: var(--s2); }
 [data-s="2"] { --c: var(--s3); }
+[data-s="3"] { --c: var(--s4); }
+[data-s="4"] { --c: var(--s5); }
 
 .sources { margin: 2.5rem 0 0; }
 .sources figcaption { margin-bottom: 1rem; }
@@ -560,8 +566,10 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .hbars figcaption { margin-bottom: 1.25rem; }
 .hbars ol { display: grid; grid-template-columns: fit-content(22rem) minmax(4rem, 1fr) auto; column-gap: 1rem; margin: 0; padding: 0; list-style: none; }
 .hbars li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 2.25rem; }
-.hbars .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9375rem; }
-.hbars .who small { margin-left: 0.625rem; color: var(--faint); font: 0.75rem var(--mono); }
+.hbars .who { display: flex; align-items: baseline; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9375rem; }
+.hbars .who small { display: flex; min-width: 0; margin-left: 0.625rem; color: var(--faint); font: 0.75rem var(--mono); }
+.hbars .opp { overflow: hidden; text-overflow: ellipsis; }
+.hbars .opp + .when { margin-left: 1ch; }
 .hbars .yr { display: inline-block; width: 2.75rem; color: var(--dim); font: 0.75rem var(--mono); font-variant-numeric: tabular-nums; }
 .hbars .track { height: 0.875rem; }
 .hbars .track i {
@@ -582,7 +590,8 @@ button:active:not(:disabled) { transform: scale(0.97); }
 }
 @media (max-width: 40rem) {
   .hbars ol { grid-template-columns: fit-content(11rem) minmax(3rem, 1fr) auto; column-gap: 0.625rem; }
-  .hbars .who small { display: block; margin: 0; line-height: 1.2; }
+  .hbars .who { flex-wrap: wrap; }
+  .hbars .who small { flex-basis: 100%; margin: 0; line-height: 1.2; }
   .record { gap: 1.5rem 2rem; }
   .donut { width: 10rem; height: 10rem; }
 }
@@ -600,7 +609,8 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .series circle { fill: var(--c, var(--accent)); stroke: var(--bg); stroke-width: 1.5; }
 
 /* Past three, a radar each: a grid of them over the table, which then runs the full width. */
-.compare.is-panels { grid-template-columns: minmax(0, 1fr); }
+/* Four or five columns of numbers leave the radar no room beside them, so it goes above. */
+.compare.is-panels, .compare:has(.versus th[data-s="3"]) { grid-template-columns: minmax(0, 1fr); }
 .radars { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: 1.5rem 2rem; }
 .radars .panel { margin: 0; }
 .radars figcaption { color: var(--ink); text-transform: none; letter-spacing: 0; font: 600 0.9375rem var(--sans); }
@@ -620,7 +630,9 @@ button:active:not(:disabled) { transform: scale(0.97); }
 @media (hover: hover) and (pointer: fine) {
   .compare:has([data-s="0"]:hover) [data-s]:not([data-s="0"]),
   .compare:has([data-s="1"]:hover) [data-s]:not([data-s="1"]),
-  .compare:has([data-s="2"]:hover) [data-s]:not([data-s="2"]) { opacity: 0.3; }
+  .compare:has([data-s="2"]:hover) [data-s]:not([data-s="2"]),
+  .compare:has([data-s="3"]:hover) [data-s]:not([data-s="3"]),
+  .compare:has([data-s="4"]:hover) [data-s]:not([data-s="4"]) { opacity: 0.3; }
   .versus tbody tr:hover td { background: none; }
 }
 @media (max-width: 48rem) {
