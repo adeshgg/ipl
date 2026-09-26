@@ -40,6 +40,8 @@ const wait = (sel: string) =>
     process.exit(1);
   });
 const digits = (s: string | undefined) => s?.replace(/,/g, "");
+/** A fresh page per link: a hash-only goto is a same-document navigation, and a check could read the last answer. */
+const open = async (url: string) => { await page.goto("about:blank"); await page.goto(url); };
 
 /** The stat line, keyed by the labels the user actually sees. */
 const statLine = async () => {
@@ -65,15 +67,20 @@ const typeAndAsk = async (text: string) => {
 
 // ── the four views, one each: chosen by the rows, never by the classifier ───────────────────
 // One row -> a stat line. The same question `pnpm sql` runs, all the way through the browser.
-await page.goto(base + link({ filters: { batter: [KOHLI], bowler_arm: "left", bowler_kind: "pace" } }));
+await open(base + link({ filters: { batter: [KOHLI], bowler_arm: "left", bowler_kind: "pace" } }));
 const kohli = await statLine();
-check("one row is a stat line, and matches Node", digits(kohli.runs) === "1437" && !(await page.$(".answer table")),
+check("one row is a stat line, and matches Node", digits(kohli.runs) === "1437" && !(await page.$(".answer > .scroll")),
   `runs=${kohli.runs}, expected 1437`);
 check("the answer says what one row means",
   (await page.$eval(".count", (e) => e.textContent!)).includes("everything that matched"));
 
-// Rows keyed by season -> a chart, one bar per season played.
-await page.goto(base + link({ filters: { batter: [KOHLI] }, groupBy: "season" }));
+// Beside it, the same question season by season: a chart under the stat line.
+await wait(".stat ~ .chart .bar");
+check("a stat line draws its seasons underneath", (await page.$$(".chart .bar")).length === 19);
+
+// Rows keyed by season -> a chart, one bar per season played. The link is written the old way, as
+// `groupBy: "season"`, which must still open on the same answer now that it is `bySeason`.
+await open(base + link({ filters: { batter: [KOHLI] }, groupBy: "season" as never }));
 await wait(".chart .bar");
 const bars = await page.$$eval(".chart .bar", (ps) => ps.length);
 const y2016 = await page.$eval('.chart [data-season="2016"]', (g) => g.getAttribute("data-value"));
@@ -87,15 +94,26 @@ const tallest = await page.$$eval(".chart .bar", (bs) => bs
 check("the tallest bar stands over its season", tallest === "2016", `tallest bar is over ${tallest}`);
 
 // A rate by season is a line, not bars: nineteen dots, and no bar anywhere.
-await page.goto(base + link({ filters: { batter: [KOHLI] }, groupBy: "season", metric: "strike_rate" }));
+await open(base + link({ filters: { batter: [KOHLI] }, bySeason: true, metric: "strike_rate" }));
 await wait(".chart.is-line .dot");
 const line = await page.$$eval(".chart .dot", (ds) => ds.length);
 const sr2016 = await page.$eval('.chart [data-season="2016"]', (g) => g.getAttribute("data-value"));
 check("a rate by season is a line", line === 19 && sr2016 === "152.03" && !(await page.$(".chart .bar")),
   `${line} dots, 2016 = ${sr2016}, expected 19 and 152.03`);
 
+// Two batters season by season -> two lines, in the order they were named, and their totals below.
+// Reported: this came back as one pooled line, because `groupBy` could hold only one of the two.
+await open(base + link({ filters: { batter: [KOHLI, ROHIT] }, groupBy: "batter", metric: "strike_rate", bySeason: true }));
+await wait(".chart.is-many .dot");
+const lines = await page.$$eval(".chart .line path", (ps) => ps.map((p) => p.getAttribute("data-s")));
+const kohli16 = await page.$eval('.chart [data-season="2016"] .values b[data-s="0"]', (b) => b.textContent);
+const key = await page.$$eval(".chart .key span", (ss) => ss.map((x) => x.textContent));
+check("two batters by season are two lines, and their totals",
+  lines.join() === "0,1" && kohli16 === "152.03" && key.join() === "V Kohli,RG Sharma" && Boolean(await page.$(".together .versus")),
+  `lines ${lines.join()}, Kohli 2016 ${kohli16}, key ${key.join(" / ")}`);
+
 // Two named rows, no top-N -> the comparison: a radar and the numbers, in the order they were named.
-await page.goto(base + link({ filters: { batter: [KOHLI, ROHIT] }, groupBy: "batter", metric: "strike_rate" }));
+await open(base + link({ filters: { batter: [KOHLI, ROHIT] }, groupBy: "batter", metric: "strike_rate" }));
 await wait(".compare .radar .series");
 const names = await page.$$eval(".versus thead th[data-s]", (hs) => hs.map((h) => h.textContent));
 const runs = await page.$$eval(".versus tbody tr", (rs) => [...rs.find((r) => r.querySelector("th")!.textContent === "runs")!
@@ -103,15 +121,38 @@ const runs = await page.$$eval(".versus tbody tr", (rs) => [...rs.find((r) => r.
 check("two named rows are a comparison, in the order they were named",
   (await page.$$(".radar .series")).length === 2 && names.join() === "V Kohli,RG Sharma" && runs.join() === "9336,7329",
   `${names.join(" / ")}, runs ${runs.join(" / ")}`);
+await wait(".compare ~ .chart .dot");
+check("a comparison draws its seasons underneath", (await page.$$(".compare ~ .chart .line path")).length === 2);
 
 // Anything else -> the ranked table. Level on 38 sixes, Klaasen and Kohli break by name.
-await page.goto(base + link({ filters: { season: [2024] }, groupBy: "batter", metric: "sixes", limit: 10 }));
+await open(base + link({ filters: { season: [2024] }, groupBy: "batter", metric: "sixes", limit: 10 }));
 const top = await firstRow();
 const rows = await page.$$eval(".answer > .scroll tbody tr", (r) =>
   r.map((x) => [...x.querySelectorAll("td")].slice(0, 2).map((c) => c.textContent).join(" ")));
 check("a leaderboard is the ranked table", top["#"] === "1" && top.batter === "Abhishek Sharma" && top.sixes === "42" &&
   rows.length === 10 && rows[1] === "2 H Klaasen" && rows[2] === "2 V Kohli",
   `${JSON.stringify(top)}, ${rows.length} rows, then ${rows[1]} / ${rows[2]}`);
+
+// A heading re-ranks the table through the query — the chip follows — and again turns it round.
+await page.click('.answer > .scroll th button[title="rank by runs"]');
+await page.waitForFunction(() => document.querySelector("th.sorted")?.textContent?.startsWith("runs"), { timeout: 10_000 }).catch(() => {});
+const chip = await page.$eval('[data-chip="metric"] select', (e) => (e as HTMLSelectElement).value);
+const byRuns = (await firstRow()).batter;
+await page.click('.answer > .scroll th.sorted button');
+await page.waitForFunction(() => document.querySelector('[data-chip="dir"]'), { timeout: 10_000 }).catch(() => {});
+const order = await page.$eval('[data-chip="dir"] select', (e) => (e as HTMLSelectElement).value).catch(() => "none");
+check("a table heading re-ranks through the chips, and again turns it round",
+  chip === "runs" && byRuns === "V Kohli" && order === "asc", `chip ${chip}, first ${byRuns}, order ${order}`);
+
+// The best bowler against Kohli, over at least ten balls — never the man who bowled him one dot.
+// Through the example, which builds it the way a chip or the text box does.
+await open(base);
+await wait(".examples button");
+await page.click(".examples li:nth-child(3) button");
+const tough = await firstRow();
+check("a named batter's opponents are ranked by his strike rate, with a floor",
+  tough.bowler === "Azhar Mahmood" && Number(tough["balls faced"]) >= 10 && Boolean(await page.$('[data-chip="at least"]')),
+  JSON.stringify(tough));
 
 // ── the same question, typed — through the real classifier, from a real browser origin ────────
 // Typed before the data is in, so it also proves the question waits rather than being dropped.
@@ -121,19 +162,23 @@ check("typing it gives the same answer", digits(typed.runs) === "1437",
   `runs=${typed.runs}${await page.$(".hint[role=status]") ? " — the model was unreachable" : ""}`);
 
 // ── what the text box declines, and what it admits it did not use ────────────────────────────
+// A head-to-head answers now: CSK's record with MI, 41 matches — the number the match table gives.
 await typeAndAsk("CSK vs MI head to head");
-// The examples are already on an empty page, so wait for what they say once the question is read.
-await page.waitForFunction(() => document.querySelector(".empty")?.textContent?.includes("Nothing in that question fits"),
-  { timeout: 60_000 }).catch(() => {});
-check("a head-to-head declines instead of answering", !(await page.$(".answer")) &&
-  Boolean(await page.$eval(".empty", (e) => e.textContent!.includes("Nothing in that question fits")).catch(() => false)));
+const h2h = await statLine();
+check("a head-to-head is a team against an opponent", digits(h2h.matches) === "41" && digits(h2h.wins) === "20",
+  `matches ${h2h.matches}, wins ${h2h.wins}`);
+// The best figures are a list of single spells, ranked by wickets and then by fewer runs.
+await open(base + link({ groupBy: "player_innings", metric: "wickets", limit: 10 }));
+const spell = await firstRow();
+check("the best figures are single spells, 6/12 first",
+  spell.bowler === "AS Joseph" && spell.wickets === "6" && spell["runs conceded"] === "12", JSON.stringify(spell));
 await typeAndAsk("Kohly vs spin");
 await page.waitForFunction(() => document.body.innerText.includes("Kohly"), { timeout: 60_000 }).catch(() => {});
 check("a misspelt name is admitted, not pooled silently",
   (await page.$$eval(".hint", (hs) => hs.map((h) => h.textContent).join(" "))).includes("ask about Virat Kohli"));
 
 // ── a hand-edited link declines out loud instead of crashing the render ──────────────────────
-await page.goto(base + `#${encodeURIComponent(JSON.stringify({ filters: { batter: "x" }, metric: "nope" }))}`);
+await open(base + `#${encodeURIComponent(JSON.stringify({ filters: { batter: "x" }, metric: "nope" }))}`);
 await wait(".decline");
 check("a broken link declines", (await page.$eval(".decline", (e) => e.textContent!)).includes("not in the vocabulary"));
 
@@ -146,7 +191,7 @@ check('"/" reaches the text box', await page.evaluate(() => document.activeEleme
 
 // ── the logo starts over without a reload, and the theme sticks ──────────────────────────────
 // A reload repainted the page white before the stylesheet landed; the logo no longer reloads.
-await page.goto(base + link({ filters: { batter: [KOHLI] } }));
+await open(base + link({ filters: { batter: [KOHLI] } }));
 await wait(".stat");
 await page.evaluate(() => { (window as unknown as { alive: boolean }).alive = true; });
 await page.click(".brand");
@@ -164,15 +209,45 @@ await page.evaluate(() => localStorage.removeItem("theme"));
 
 // ── the search a person actually types ───────────────────────────────────────────────────────
 // Somebody else's chip, because a batter already chosen is correctly not offered again.
-await page.goto(base + link({ filters: { batter: [ROHIT] } }));
-await wait("#dl-batter option");
-const searchable = await page.$$eval("#dl-batter option", (os) => os.map((o) => o.value));
-for (const typed of ["Virat Kohli", "Vaibhav Sooryavanshi", "Yuzvendra"])
-  check(`"${typed}" is findable`, searchable.some((v) => v.toLowerCase().includes(typed.toLowerCase())));
+await open(base + link({ filters: { batter: [ROHIT] } }));
+await wait('[data-chip="batter"] [role="combobox"]');
+for (const typed of ["Virat Kohli", "Sooryavanshi", "Suryavanshi", "Yuzvendra"]) {
+  await page.$eval('[data-chip="batter"] [role="combobox"]', (e) => (e as HTMLInputElement).focus());
+  await page.keyboard.type(typed);
+  await page.waitForSelector('[role="option"]', { timeout: 3_000 }).catch(() => {});
+  const offered = await page.$$eval('[role="listbox"] [role="option"]', (os) => os.map((o) => o.textContent!)).catch(() => []);
+  // Clear it the way a person does, so the next name starts from nothing.
+  await page.$eval('[data-chip="batter"] [role="combobox"]', (e) => (e as HTMLInputElement).select());
+  await page.keyboard.press("Backspace");
+  check(`"${typed}" is findable`, offered.length > 0, "nothing offered");
+  await page.keyboard.press("Escape");
+}
+// Picking a second batter from the chip splits them — a line each, not one pooled line.
+await open(base + link({ filters: { batter: [KOHLI] }, bySeason: true, metric: "strike_rate" }));
+await wait('[data-chip="batter"] [role="combobox"]');
+await page.click('[data-chip="batter"] [role="combobox"]');
+await page.keyboard.type("rohi");
+await page.waitForSelector('[role="option"]', { timeout: 3_000 }).catch(() => {});
+await page.keyboard.press("ArrowDown");
+await page.keyboard.press("ArrowUp");
+await page.keyboard.press("Enter");
+await page.waitForFunction(() => document.querySelectorAll(".chart .line path").length === 2, { timeout: 10_000 }).catch(() => {});
+check("a second batter from the chip is a second line",
+  (await page.$$(".chart .line path")).length === 2 && Boolean(await page.$('[data-chip="groupBy"]')) &&
+  (await page.$eval('[data-chip="batter"] [role="combobox"]', (e) => (e as HTMLInputElement).value)) === "");
+
+// ── an example says itself in the text box ───────────────────────────────────────────────────
+await page.goto(base);
+await wait(".examples button");
+await page.click(".examples li:nth-child(2) button");
+await wait(".chart");
+check("an example fills the text box with its question",
+  (await page.$eval(".ask input", (e) => (e as HTMLInputElement).value)) === "Kohli vs Rohit strike rate over the seasons");
 
 // ── two batters in one chip are pooled, say so, and can be split ─────────────────────────────
-await page.goto(base + link({ filters: { batter: [KOHLI, ROHIT] } }));
+await open(base + link({ filters: { batter: [KOHLI, ROHIT] } }));
 await wait(".hint button");
+await wait(".answer");
 check("a pooled chip admits it", (await page.$eval(".hint", (e) => e.textContent!)).includes("added together"));
 const pooledFirst = Boolean(await page.$(".stat"));
 await page.click(".hint button");
@@ -180,6 +255,12 @@ await page.waitForFunction(() => document.querySelectorAll(".versus thead th[dat
   .catch(() => {});
 const after = await page.$$eval(".versus thead th[data-s]", (r) => r.length);
 check("splitting turns one stat line into a side-by-side", pooledFirst && after === 2, `stat line ${pooledFirst}, then ${after} series`);
+
+// Every answer can be reported. Opened, never sent: the form belongs to the owner.
+await open(base + link({ filters: { batter: [KOHLI] } }));
+await wait(".report button");
+await page.click(".report button");
+check("an answer can be reported", Boolean(await page.$(".report.open input")));
 
 check("no console errors", errors.length === 0, errors.join(" | "));
 

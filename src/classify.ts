@@ -12,13 +12,14 @@
  *
  * Its check is `pnpm eval`, which runs every corpus question through here.
  */
-import { headToHead, lex, nearMisses, qualifierMetric, type Mention, type People } from "./lexer";
+import { lex, nearMisses, qualifierMetric, type Mention, type People } from "./lexer";
 // app.tsx imports this file once and nothing else of the text box, so the type travels with it.
 export type { People };
 import {
-  METRICS, grainOf, naturalDir,
+  GROUP_BY, METRICS, grainOf, naturalDir,
   type Filters, type GroupBy, type MetricId, type Query,
 } from "./query";
+import { settle } from "./sql";
 
 const URL = "https://classifier.dev/v1/classify";
 /**
@@ -78,7 +79,7 @@ const ATTRIBUTES = {
   batter_nat: pick("Does the question restrict to batters of one nationality?", Object.fromEntries(
     ["India", "Australia", "South Africa", "England", "West Indies", "New Zealand", "Sri Lanka", "Pakistan",
      "Afghanistan", "Bangladesh"].map((c) => [c, `batters from ${c}`]))),
-  batter_overseas: pick("Does the question restrict to overseas (non-Indian) batters or players?", {
+  batter_overseas: pick("Does the question restrict to overseas (non-Indian) batters or players? An overseas bowler, spinner or pacer is not an overseas batter — answer none.", {
     yes: "overseas batters, overseas players, foreign players",
   }),
   bowler_overseas: pick("Does the question restrict to overseas (non-Indian) bowlers?", {
@@ -94,15 +95,18 @@ const ATTRIBUTES = {
 
 const SHAPE = {
   groupBy: pick("What does one row of the answer mean? One named player's record, a batter-against-bowler head-to-head, or everything that matches pooled into one figure is none.", {
-    batter: "one row per batter — any batting leaderboard (most runs, most sixes, best strike rate, however it is filtered: by left-handers, by openers, in an over or a phase), or named batters compared side by side",
-    bowler: "one row per bowler — any bowling leaderboard (most wickets, best economy, most runs conceded, the most economical bowler, however it is filtered: by a kind of spinner, overseas, in an over or a phase), or named bowlers compared side by side",
-    team: "one row per franchise — which team has the most or best of something",
+    batter: "one row per batter — any batting leaderboard (most runs, most sixes, best strike rate, however it is filtered: by left-handers, by openers, in an over or a phase), named batters compared side by side, or the batters a named bowler bowled to (who has scored most off Bumrah, the best batter against Chahal)",
+    bowler: "one row per bowler — any bowling leaderboard (most wickets, best economy, most runs conceded, the most economical bowler, however it is filtered: by a kind of spinner, overseas, in an over or a phase), named bowlers compared side by side, or the bowlers a named batter faced (the best bowler against Kohli, who has dismissed Kohli most, who Kohli struggles against)",
+    team: "one row per franchise — which team has the most or best of something: most titles, most wins, most tosses won",
     team_innings: "one row per single team innings — a team total, the highest or lowest total, the most sixes in one innings",
+    player_innings: "one row per single player innings — the highest individual scores, the best bowling figures in an innings, the fastest innings",
+    fielder: "one row per fielder or wicketkeeper — most catches, most stumpings",
+    player_of_match: "one row per player of the match — most player of the match awards",
+    toss_decision: "choosing to bat first and choosing to field first after winning the toss, side by side",
     batter_hand: "left-handers and right-handers side by side — the question names both hands",
     bowler_kind: "pace and spin side by side — the question names both, as in 'spin or pace'",
-    season: "one row per season, year by year",
   } satisfies Record<GroupBy, string>),
-  metric: pick("Which single statistic does the question rank by or ask for? 'How does X do against Y' names none.",
+  metric: pick("Which single statistic does the question rank by or ask for? 'How does X do against Y' and 'the best bowler against X' name none.",
     Object.fromEntries(Object.entries(METRICS).map(([m, d]) => [m, d.desc]))),
   dir: pick("Does the question want the WORST end of that statistic — the opposite of what is normally good? 'Best economy', 'most economical', 'most runs' and 'highest total' are none.", {
     reversed: "worst economy, worst average, lowest total, fewest runs",
@@ -116,10 +120,11 @@ const SHAPE = {
  * dimension is told the name. Dimensions are isolated from each other, so it does not leak.
  */
 const roleDim = (m: Mention): Dim => ({
-  labels: ["batter", "bowler"],
-  instructions: `${m.placeholder} is ${m.canonical}. In this question, is ${m.placeholder} being measured as a batter or as a bowler? ` +
+  labels: ["batter", "bowler", "fielder"],
+  instructions: `${m.placeholder} is ${m.canonical}. In this question, is ${m.placeholder} being measured as a batter, as a bowler, or as a fielder? ` +
                 "Set against a kind of batter — left-handers, Indian batters — they are the bowler. " +
                 "Set against a kind of bowling — pace, spin, left-arm — they are the batter. " +
+                "Catches, stumpings and wicketkeeping make them the fielder. " +
                 "Otherwise it is what that player is known for.",
 });
 
@@ -148,16 +153,12 @@ const VALUE: Record<string, Record<string, unknown>> = {
 };
 
 /** A leaderboard is capped; a comparison of named people or teams is not. See `top` in cases.ts. */
-const NAMED: Partial<Record<GroupBy, keyof Filters>> = { batter: "batter", bowler: "bowler", team: "team" };
+const NAMED: Partial<Record<GroupBy, keyof Filters>> = { batter: "batter", bowler: "bowler", team: "team", fielder: "fielder" };
 
 export async function classify(text: string, people: People): Promise<Classified> {
   const lx = lex(text, people);
   const players = lx.mentions.filter((m) => m.kind === "player");
   const unknown = players.length ? [] : nearMisses(lx.masked, people);
-  const nothing = { filters: {}, groupBy: null, metric: null };
-  // Decision 15: a question the vocabulary cannot express runs nothing, and costs no request.
-  if (headToHead(text, lx.mentions))
-    return { query: nothing, answers: {}, mentions: lx.mentions, unknown, maybe: [], accept: () => nothing };
 
   const dims: Record<string, Dim> = { ...ATTRIBUTES, ...SHAPE };
   for (const m of players) dims[m.placeholder] = roleDim(m);
@@ -200,12 +201,16 @@ export async function classify(text: string, people: People): Promise<Classified
     if (lx.phaseHint) f.phase = lx.phaseHint;
     if (lx.overRange) f.over = lx.overRange;
     if (lx.battingPositions) f.position = lx.battingPositions;
-    const teams = lx.mentions.filter((m) => m.kind === "franchise").map((m) => m.id);
-    if (teams.length) f.team = teams;
+    if (lx.stage) f.stage = lx.stage;
+    for (const m of lx.mentions) {
+      if (m.kind === "venue") (f.venue ??= []).push(m.id);
+      if (m.kind === "franchise") (f[m.side === "opponent" ? "opponent" : "team"] ??= []).push(m.id);
+    }
     // A name the lexer found is certain; only its side is a judgement, so a person is never dropped
     // for a low-confidence role — the chip shows which side they landed on and one click moves them.
     for (const m of players) {
-      const role = answers[m.placeholder]?.label === "bowler" ? "bowler" : "batter";
+      const said = answers[m.placeholder]?.label;
+      const role = said === "bowler" || said === "fielder" ? said : "batter";
       (f[role] ??= []).push(m.id);
     }
 
@@ -214,10 +219,13 @@ export async function classify(text: string, people: People): Promise<Classified
       const v = sure(k);
       if (v) (f as Record<string, unknown>)[k] = VALUE[k]?.[v] ?? v;
     }
-    const groupBy = sure("groupBy") as GroupBy | null;
-    const metric = sure("metric") as MetricId | null;
+    // "Best figures" is wickets in one spell, whatever the model made of it.
+    const groupBy = (lx.figures ? "player_innings" : sure("groupBy")) as GroupBy | null;
+    const metric = (lx.figures ? "wickets" : sure("metric")) as MetricId | null;
     const q: Query = { filters: f, groupBy, metric };
-    if (metric && sure("dir")) q.dir = naturalDir(metric) === "desc" ? "asc" : "desc";
+    if (lx.bySeason) q.bySeason = true;
+    const reversed = Boolean(sure("dir"));
+    if (metric && reversed) q.dir = naturalDir(metric) === "desc" ? "asc" : "desc";
     if (metric && lx.qualifier) {
       const m = qualifierMetric(lx.qualifier.noun, METRICS[metric].family);
       // A qualifier on another table is not a HAVING clause; `corpus.ts` calls that a bug.
@@ -227,12 +235,23 @@ export async function classify(text: string, people: People): Promise<Classified
     // it agree. ponytail: "Kohli and Rohit combined" would want the pool; the chip's split hint
     // runs the other way for that, so add a "together" cue the day someone asks.
     if (!q.groupBy) q.groupBy = (["batter", "bowler"] as const).find((r) => (f[r]?.length ?? 0) > 1) ?? null;
+    // One named person split one row each is one row: the group says nothing, so it goes.
+    const own = q.groupBy && NAMED[q.groupBy];
+    if (own && (f[own] as unknown[] | undefined)?.length === 1) q.groupBy = null;
+    // A floor or a direction ranks rows, and one named player's record is one row, so there must be
+    // rows to rank: "Kohli's worst strike rate against, min 20 balls" is one row per bowler he faced.
+    // So must "the best bowler against Kohli", whose superlative names the other side (the lexer's).
+    const other = f.batter?.length ? "bowler" : f.bowler?.length ? "batter" : null;
+    if (other && !q.groupBy && !q.bySeason && players.length === 1 && (q.having || q.dir || lx.ranked === other))
+      q.groupBy = other;
     const named = q.groupBy && NAMED[q.groupBy];
     const ids = named ? ((f[named] as unknown[] | undefined)?.length ?? 0) : 0;
-    // One named person split one row each is one row: the group says nothing, so it goes.
-    if (named && ids === 1) q.groupBy = null;
-    if (q.groupBy === "team_innings" || (named && ids === 0)) q.limit = lx.limit;
-    return q;
+    // A top-N said out loud; unsaid, `settle` gives a leaderboard its ten, or each season its leader.
+    if (lx.limit && q.groupBy && "list" in GROUP_BY[q.groupBy] && !(named && ids)) q.limit = lx.limit;
+    const out = settle(q);
+    // "The worst bowler against Kohli": the statistic was filled in, so "worst" turns it round here.
+    if (!metric && out.metric && reversed) out.dir = out.dir === "asc" ? null : "asc";
+    return out;
   };
 
   const query = build([]);

@@ -1,5 +1,5 @@
 /**
- * The evaluation corpus — 63 questions with hand-asserted query objects.
+ * The evaluation corpus — 89 questions with hand-asserted query objects.
  *
  * The questions came from askcric `test/nl-cases.ts` and include real observed LLM failures
  * (Gemini + Groq, 2026-06-27). The QUESTIONS are the asset; the labels are not. These were
@@ -15,7 +15,8 @@
  *     the worst-scoring fields in the spike (78.0% and 72.9%).
  *   - The twelve `team_*` metrics are gone. `team_sixes` is `sixes` with `groupBy: "team"`.
  *   - `overseas-spinner-vs-lhb-econ` was unsupported and is now ordinary.
- *   - `csk-vs-mi-h2h` is the only question left that the vocabulary cannot express.
+ *   - `csk-vs-mi-h2h` was the one question the vocabulary could not express, until an `opponent`
+ *     filter arrived on 2026-09-27. Every question here is expressible now.
  */
 import type { Query } from "./query";
 
@@ -25,6 +26,7 @@ const P = {
   russell: "bbd41817", maxwell: "b681e71e", abd: "c4487b84", bumrah: "462411b3",
   chahal: "57ee1fde", rashid: "5f547c8b", starc: "3fb19989", ashwin: "495d42a5",
   jadeja: "fe93fd9d", raina: "1dc12ab9", rayudu: "70d205c9", jaiswal: "6c19c6e5",
+  sooryavanshi: "470f446b",
 } as const;
 
 /** The latest season in the data. Everything relative ("this season") anchors here. */
@@ -43,13 +45,20 @@ export type Category =
   | "rank-direction"
   | "qualifier-recovery"
   | "batting-position"
+  | "season-by-season"
+  | "opponent-split"
+  | "stage-venue-opponent"
+  | "single-innings"
+  | "fielding"
+  | "match-level"
   | "ambiguous-or-unsupported";
 
 export const CATEGORIES: Category[] = [
   "matchup-subject-vs-bowlertype", "matchup-subject-vs-battertype", "matchup-attr-vs-attr",
   "leaderboard-attr-filter", "compare-vs-versus", "team-metric-collision", "phase-over",
   "composition-stacking", "temporal-recency", "rank-direction", "qualifier-recovery",
-  "batting-position", "ambiguous-or-unsupported",
+  "batting-position", "season-by-season", "opponent-split",
+  "stage-venue-opponent", "single-innings", "fielding", "match-level", "ambiguous-or-unsupported",
 ];
 
 export interface Case {
@@ -148,12 +157,11 @@ export const CASES: Case[] = [
   { id: "kohli-vs-rohit", q: "Kohli vs Rohit", category: "compare-vs-versus",
     expect: c({ filters: { batter: [P.kohli, P.rohit] }, groupBy: "batter" }),
     note: "Two batters + 'vs' => both land in the same filter, so it groups. Contrast kohli-vs-bumrah." },
-  { id: "csk-vs-mi-h2h", q: "CSK vs MI head to head record", category: "ambiguous-or-unsupported",
-    expect: null, unsupported: true,
-    note: "The one question of 61 the vocabulary cannot express. It needs a team+opponent filter " +
-          "pair with OR semantics (team1=CSK AND team2=MI, or the reverse) and a groupBy of " +
-          "winner — semantics no other question asks for. Decision 15 covers it: the query " +
-          "builder opens unexecuted. Add it when a second question asks." },
+  { id: "csk-vs-mi-h2h", q: "CSK vs MI head to head record", category: "match-level",
+    expect: c({ filters: { team: ["Chennai Super Kings"], opponent: ["Mumbai Indians"] } }),
+    note: "Declined for two build steps as the one inexpressible question. It is CSK's record with " +
+          "MI across the field: a `team` and an `opponent`, no OR, no new mode. A franchise after " +
+          "'vs' or 'against' is the opponent; the lexer owns it." },
 
   // ── team metrics: all twelve old `team_*` ids collapse into groupBy ────────────────────────
   { id: "team-most-sixes", q: "Team with the most sixes in the IPL", category: "team-metric-collision",
@@ -199,10 +207,11 @@ export const CASES: Case[] = [
   // ── previously unsupported, now ordinary ───────────────────────────────────────────────────
   { id: "overseas-spinner-vs-lhb-econ", q: "Best economy by an overseas spinner against left-handers", category: "ambiguous-or-unsupported",
     expect: top({ filters: { bowler_overseas: true, bowler_kind: "spin", batter_hand: "left" },
-                  groupBy: "bowler", metric: "economy" }),
+                  groupBy: "bowler", metric: "economy", having: { metric: "balls_bowled", min: 60 } }),
     note: "WAS UNSUPPORTED. The old engine could not rank a leaderboard whose numbers were pooled " +
           "against an opponent type; here it is three WHERE clauses and a GROUP BY. This is the " +
-          "single clearest argument that the re-shape was worth doing." },
+          "single clearest argument that the re-shape was worth doing. The ten-over floor is the " +
+          "default a rate leaderboard gets (see `settle`): without it an 8-ball spell led at 2.25." },
   { id: "kohli-vs-spin-or-pace", q: "Is Kohli better against spin or pace?", category: "ambiguous-or-unsupported",
     expect: c({ filters: { batter: [P.kohli] }, groupBy: "bowler_kind" }),
     note: "'spin or pace?' names BOTH sides => a group, not one opponent." },
@@ -266,6 +275,87 @@ export const CASES: Case[] = [
     note: "NEGATIVE: 'death' is not a batting position." },
   { id: "no4-position-idempotent", q: "Most sixes batting at number 4", category: "batting-position",
     expect: top({ filters: { position: [4] }, groupBy: "batter", metric: "sixes" }) },
+
+  // ── reported in first use, 2026-09-26 ──────────────────────────────────────────────────────
+  // Season by season combines with any group, which a single `groupBy` could not say: two batters'
+  // lines came back pooled into one, and "over the seasons" came back as a career figure.
+  { id: "kohli-sr-over-seasons", q: "kohli strike rate over the seasons", category: "season-by-season",
+    expect: c({ filters: { batter: [P.kohli] }, metric: "strike_rate", bySeason: true }),
+    note: "Reported: one career figure came back. The lexer owns 'over the seasons' now." },
+  { id: "kohli-vs-rohit-sr-over-seasons", q: "kohli vs rohit strike rate over the seasons", category: "season-by-season",
+    expect: c({ filters: { batter: [P.kohli, P.rohit] }, groupBy: "batter", metric: "strike_rate", bySeason: true }),
+    note: "Reported. One row per batter per season: a line each." },
+  { id: "kohli-vs-rohit-sr", q: "kohli vs rohit strike rate", category: "compare-vs-versus",
+    expect: c({ filters: { batter: [P.kohli, P.rohit] }, groupBy: "batter", metric: "strike_rate" }),
+    note: "Reported wanting the lines too. The object is the comparison; the answer draws the seasons beside it." },
+  { id: "most-runs-each-season", q: "Most runs each season", category: "season-by-season",
+    expect: c({ groupBy: "batter", metric: "runs", bySeason: true, limit: 1 }),
+    note: "Each season's leader: the top N of every season, one when unsaid. NOT 'most runs in a " +
+          "single season' (Kohli's 973 and Warner's 848 are both 2016), which this cannot express." },
+  // One named player's opponents, ranked. "Best" is the bowler's side of Kohli's strike rate.
+  { id: "kohli-worst-sr-against", q: "kohli has worst strike rate against min 20 balls", category: "opponent-split",
+    expect: top({ filters: { batter: [P.kohli] }, groupBy: "bowler", metric: "strike_rate", dir: "asc",
+                  having: { metric: "balls_faced", min: 20 } }),
+    note: "Reported: one career row came back. A floor ranks rows, so one named batter means one row per bowler." },
+  { id: "best-bowler-vs-kohli", q: "best baller against kohli?", category: "opponent-split",
+    expect: top({ filters: { batter: [P.kohli] }, groupBy: "bowler", metric: "strike_rate", dir: "asc",
+                  having: { metric: "balls_faced", min: 10 } }),
+    note: "Reported, typo and all: every bowler in alphabetical order. The best bowler against Kohli is " +
+          "the one he scored slowest off — his strike rate, not the bowler's — over at least 10 balls." },
+  { id: "sooryavanshi-balls-per-six", q: "vaibhav sooryavanshi balls per six", category: "opponent-split",
+    expect: c({ filters: { batter: [P.sooryavanshi] }, metric: "balls_per_six" }),
+    note: "Reported: the metric did not exist. Balls faced per six; lower is better." },
+  { id: "best-bowling-sr", q: "Best bowling strike rate in the IPL (minimum 500 balls)", category: "rank-direction",
+    expect: top({ groupBy: "bowler", metric: "bowling_strike_rate", having: { metric: "balls_bowled", min: 500 } }),
+    note: "Balls per wicket. Not a batter's strike rate, which the report was careful to separate." },
+
+  // ── asked for after first use, 2026-09-27 ──────────────────────────────────────────────────
+  // The stage, the ground, and the side played against: three filters on columns every row had.
+  { id: "finals-most-runs", q: "Most runs in IPL finals", category: "stage-venue-opponent",
+    expect: top({ filters: { stage: "final" }, groupBy: "batter", metric: "runs" }) },
+  { id: "playoffs-most-wickets", q: "Most wickets in the playoffs", category: "stage-venue-opponent",
+    expect: top({ filters: { stage: "playoffs" }, groupBy: "bowler", metric: "wickets" }),
+    note: "Every knockout: qualifiers, eliminators, the old semi-finals, the final." },
+  { id: "kohli-at-chinnaswamy", q: "Kohli at the Chinnaswamy", category: "stage-venue-opponent",
+    expect: c({ filters: { batter: [P.kohli], venue: ["M Chinnaswamy Stadium"] } }) },
+  { id: "kohli-vs-csk", q: "Kohli against CSK", category: "stage-venue-opponent",
+    expect: c({ filters: { batter: [P.kohli], opponent: ["Chennai Super Kings"] } }),
+    note: "A franchise after 'against' is who he played, not who he played for." },
+  // One row per player's innings: a list of single scores and single spells.
+  { id: "highest-individual-scores", q: "Highest individual scores in IPL history", category: "single-innings",
+    expect: top({ groupBy: "player_innings", metric: "runs" }),
+    note: "Gayle's 175 first. `highest_score` gives each batter his best once; this lists innings." },
+  { id: "best-bowling-figures", q: "Best bowling figures in an innings", category: "single-innings",
+    expect: top({ groupBy: "player_innings", metric: "wickets" }),
+    note: "Wickets, then fewer runs: Joseph's 6/12 above Tanvir's 6/14." },
+  { id: "most-maidens", q: "Most maidens", category: "single-innings",
+    expect: top({ groupBy: "bowler", metric: "maidens" }) },
+  { id: "most-five-fors", q: "Most five-wicket hauls", category: "single-innings",
+    expect: top({ groupBy: "bowler", metric: "five_fors" }) },
+  { id: "most-four-fors", q: "Most four-wicket hauls", category: "single-innings",
+    expect: top({ groupBy: "bowler", metric: "four_fors" }),
+    note: "Exactly four, the scorecard's 4w column. A five-for is counted as a five-for only." },
+  { id: "most-ducks", q: "Most ducks in the IPL", category: "single-innings",
+    expect: top({ groupBy: "batter", metric: "ducks" }) },
+  // The fielder, a third side a named player can be on.
+  { id: "most-catches", q: "Most catches", category: "fielding",
+    expect: top({ groupBy: "fielder", metric: "catches" }),
+    note: "Caught-and-bowled included: the ETL writes the bowler in as the catcher." },
+  { id: "most-stumpings", q: "Most stumpings by a wicketkeeper", category: "fielding",
+    expect: top({ groupBy: "fielder", metric: "stumpings" }) },
+  { id: "dhoni-stumpings", q: "Dhoni's stumpings", category: "fielding",
+    expect: c({ filters: { fielder: [P.dhoni] }, metric: "stumpings" }) },
+  // About matches, standing on ball rows: the ETL copies the toss and the award onto them.
+  { id: "most-titles", q: "Which team has won the most IPL titles", category: "match-level",
+    expect: top({ groupBy: "team", metric: "titles" }) },
+  { id: "most-wins", q: "Which team has the most wins", category: "match-level",
+    expect: top({ groupBy: "team", metric: "wins" }), note: "Super-over wins included, as the points table has them." },
+  { id: "most-tosses", q: "Which team has won the most tosses", category: "match-level",
+    expect: top({ groupBy: "team", metric: "tosses_won" }) },
+  { id: "toss-bat-or-field", q: "Is it better to bat or field first after winning the toss", category: "match-level",
+    expect: c({ groupBy: "toss_decision", metric: "toss_win_pct" }) },
+  { id: "most-potm", q: "Most player of the match awards", category: "match-level",
+    expect: top({ groupBy: "player_of_match", metric: "awards" }) },
 ];
 
 export function byCategory(cases: Case[] = CASES): Record<Category, Case[]> {

@@ -97,8 +97,46 @@ const FRANCHISES: Record<string, string> = {
   ].map((t) => [t.toLowerCase(), t])),
 };
 
-/** `id` is what the filter holds: a person id, or a franchise's canonical name. */
-export interface Mention { text: string; canonical: string; id: string; kind: "player" | "franchise"; placeholder: string }
+/**
+ * All 36 grounds as the ETL names them, and what people call them. A city stands in for its ground
+ * only when it has one IPL ground and names no franchise: "in Dubai" is a place, "for Chennai" is a
+ * team, and Mumbai has had three grounds.
+ */
+const GROUNDS: Record<string, string[]> = {
+  "Wankhede Stadium": ["wankhede"], "Eden Gardens": ["eden"],
+  "M Chinnaswamy Stadium": ["chinnaswamy", "chinnaswamy stadium"],
+  "Arun Jaitley Stadium": ["kotla", "feroz shah kotla", "arun jaitley"],
+  "MA Chidambaram Stadium": ["chepauk", "chidambaram"],
+  "Rajiv Gandhi International Stadium": ["uppal", "rajiv gandhi stadium"],
+  "Sawai Mansingh Stadium": ["sawai mansingh", "sms stadium"],
+  "Punjab Cricket Association IS Bindra Stadium": ["mohali", "pca stadium", "is bindra"],
+  "Narendra Modi Stadium": ["motera", "narendra modi"], "Maharashtra Cricket Association Stadium": ["mca stadium", "gahunje"],
+  "Dubai International Cricket Stadium": ["dubai"], "Zayed Cricket Stadium": ["abu dhabi", "sheikh zayed", "zayed"],
+  "Dr DY Patil Sports Academy": ["dy patil"], "Bharat Ratna Shri Atal Bihari Vajpayee Ekana Cricket Stadium": ["ekana"],
+  "Sharjah Cricket Stadium": ["sharjah"], "Brabourne Stadium": ["brabourne"],
+  "Himachal Pradesh Cricket Association Stadium": ["dharamsala", "dharamshala", "hpca"],
+  "Maharaja Yadavindra Singh International Cricket Stadium": ["mullanpur"],
+  "Dr Y S Rajasekhara Reddy ACA-VDCA Cricket Stadium": ["vizag", "visakhapatnam"],
+  "Kingsmead": ["durban"], "SuperSport Park": ["centurion"], "Saurashtra Cricket Association Stadium": ["rajkot"],
+  "Holkar Cricket Stadium": ["holkar", "indore"], "Barsapara Cricket Stadium": ["barsapara", "guwahati"],
+  "Shaheed Veer Narayan Singh International Stadium": ["raipur"], "New Wanderers Stadium": ["wanderers", "johannesburg"],
+  "JSCA International Stadium Complex": ["ranchi"], "Barabati Stadium": ["barabati", "cuttack"],
+  "St George's Park": ["port elizabeth", "gqeberha"], "Newlands": ["cape town"], "Nehru Stadium": [],
+  "Green Park": ["kanpur"], "Vidarbha Cricket Association Stadium": ["nagpur"],
+  "De Beers Diamond Oval": ["kimberley"], "Buffalo Park": ["east london"], "OUTsurance Oval": ["bloemfontein"],
+};
+const VENUES: Record<string, string> = Object.fromEntries(Object.entries(GROUNDS)
+  .flatMap(([g, aka]) => [g, ...aka].map((a) => [a.toLowerCase(), g])));
+
+/**
+ * `id` is what the filter holds: a person id, or a franchise's or ground's canonical name. A
+ * franchise just after "against", "vs" or "facing" is the side played against — `opponent` — and
+ * any other is the subject's own: "Kohli against CSK", "CSK vs MI", "most runs for RCB".
+ */
+export interface Mention {
+  text: string; canonical: string; id: string; kind: "player" | "franchise" | "venue"; placeholder: string;
+  side?: "team" | "opponent";
+}
 export interface Masked { masked: string; mentions: Mention[] }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -114,6 +152,7 @@ export function maskEntities(question: string, people: People): Masked {
   const needles: { pattern: string; canonical: string; id: string; kind: Mention["kind"] }[] = [
     ...[...gazetteer(people)].map(([k, v]) => ({ pattern: k, ...v, kind: "player" as const })),
     ...Object.entries(FRANCHISES).map(([k, v]) => ({ pattern: k, canonical: v, id: v, kind: "franchise" as const })),
+    ...Object.entries(VENUES).map(([k, v]) => ({ pattern: k, canonical: v, id: v, kind: "venue" as const })),
   ].sort((a, b) => b.pattern.length - a.pattern.length);
 
   // pass 1 — find every match, keeping the longest at each overlapping span
@@ -135,10 +174,14 @@ export function maskEntities(question: string, people: People): Masked {
 
   // pass 2 — number left to right, then splice back to front so indices stay valid
   hits.sort((a, b) => a.start - b.start);
-  const counters = { player: 0, franchise: 0 };
+  const counters = { player: 0, franchise: 0, venue: 0 };
+  const tag = { player: "PLAYER", franchise: "TEAM", venue: "VENUE" } as const;
   const mentions: Mention[] = hits.map((h) => ({
     text: h.text, canonical: h.canonical, id: h.id, kind: h.kind,
-    placeholder: h.kind === "player" ? `<PLAYER_${++counters.player}>` : `<TEAM_${++counters.franchise}>`,
+    placeholder: `<${tag[h.kind]}_${++counters[h.kind]}>`,
+    ...(h.kind === "franchise" && {
+      side: /\b(?:against|vs\.?|v|versus|facing|playing)\s+(?:the\s+)?$/i.test(question.slice(0, h.start)) ? "opponent" : "team",
+    }),
   }));
 
   let masked = question;
@@ -183,13 +226,16 @@ export function nearMisses(masked: string, people: People): { word: string; cano
 }
 
 /**
- * "CSK vs MI head to head" wants the matches between two sides, and one row can only describe the
- * side the subject played for. Nothing in the vocabulary expresses it, so it declines (decision 15)
- * rather than answering with two franchises' batting numbers.
+ * The playoffs, the final, or the league stage. "Final over" and "final five overs" are overs, not
+ * a stage, and the over and phase readers own them.
  */
-export const headToHead = (question: string, mentions: Mention[]) =>
-  mentions.filter((m) => m.kind === "franchise").length >= 2 &&
-  /\bhead[\s-]to[\s-]head\b|\bh2h\b|\bagainst each other\b|\brecord (?:vs|v|versus|against)\b/i.test(question);
+export function extractStage(q: string): "league" | "playoffs" | "final" | null {
+  const l = q.toLowerCase();
+  if (/\bfinals?\b(?!\s+(?:over|overs|ball|balls|\d|two|three|four|five|six|ten))/.test(l)) return "final";
+  if (/\bplay[\s-]?offs?\b|\bknock[\s-]?outs?\b|\bqualifiers?\b|\beliminators?\b/.test(l)) return "playoffs";
+  if (/\bleague (?:stage|games?|matches|phase)\b|\bgroup stage\b/.test(l)) return "league";
+  return null;
+}
 
 // ── Numeric extraction ───────────────────────────────────────────────────────
 const range = (lo: number, hi: number) => Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
@@ -294,12 +340,35 @@ export function qualifierMetric(noun: QualifierSpan["noun"], family: MetricFamil
   }
 }
 
-/** Explicit "top N" / "N best". Absent means the engine default of 10. */
-export function extractLimit(q: string): number {
+/** Explicit "top N" / "N best". Null when unsaid: ten on a leaderboard, one for each season's. */
+export function extractLimit(q: string): number | null {
   const m = q.toLowerCase().match(/\b(?:top|best|first)\s+(\d{1,3})\b/);
   const n = m ? Number(m[1]) : NaN;
-  return Number.isFinite(n) && n >= 1 && n <= 200 ? n : 10;
+  return Number.isFinite(n) && n >= 1 && n <= 200 ? n : null;
 }
+
+/**
+ * "Over the seasons", "season by season", "each year": one row per season. The lexer owns it,
+ * because the model read "Kohli strike rate over the seasons" as one career figure. "Over the
+ * last 3 seasons" is a season filter, pooled, and must not match — nothing here allows a word
+ * between the preposition and "seasons".
+ */
+export const extractBySeason = (q: string): boolean =>
+  /\b(?:season[\s-]by[\s-]season|year[\s-](?:by|on)[\s-]year|(?:season|year)[\s-]?wise|(?:by|per|each|every|across|over the|through the|across the) (?:seasons?|years?)|over time)\b/i.test(q);
+
+/**
+ * A superlative that ranks people of one role — "the best bowler", "toughest ballers", "which
+ * batters". Beside one named player on the other side it means his opponents, one row each; the
+ * model read "best baller against kohli" as that at 0.89, a hair under the bar. "Batting" and
+ * "bowling" are not a role noun ("best batting strike rate" ranks batters by their own numbers).
+ */
+export const extractRanked = (q: string): "batter" | "bowler" | null => {
+  const m = q.match(/\b(?:best|worst|toughest|hardest|most|least|fewest|which|who|top)\b[^?.]*?\b(bowlers?|ballers?|batters?|batsm[ae]n)\b/i);
+  return !m ? null : /^(?:bowl|ball)/i.test(m[1]!) ? "bowler" : "batter";
+};
+
+/** "Figures" is a bowler's spell, wickets then runs: "best figures", "best bowling figures". */
+export const extractFigures = (q: string): boolean => /\bfigures\b/i.test(q);
 
 export interface LexResult {
   masked: string;
@@ -309,7 +378,11 @@ export interface LexResult {
   phaseHint: Phase | null;
   battingPositions: number[] | null;
   qualifier: QualifierSpan | null;
-  limit: number;
+  limit: number | null;
+  bySeason: boolean;
+  ranked: "batter" | "bowler" | null;
+  stage: "league" | "playoffs" | "final" | null;
+  figures: boolean;
 }
 
 export function lex(question: string, people: People): LexResult {
@@ -322,5 +395,9 @@ export function lex(question: string, people: People): LexResult {
     battingPositions: extractBattingPositions(question),
     qualifier: extractQualifier(question),
     limit: extractLimit(question),
+    bySeason: extractBySeason(question),
+    ranked: extractRanked(question),
+    stage: extractStage(question),
+    figures: extractFigures(question),
   };
 }

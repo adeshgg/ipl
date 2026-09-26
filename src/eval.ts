@@ -41,7 +41,7 @@ const expectedLabel = (dim: string, q: Query, idOf: Record<string, string>): str
 const fieldsOf = (q: Query): Record<string, string> => {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(q.filters)) out[k] = JSON.stringify(v);
-  for (const k of ["groupBy", "metric", "dir", "having", "limit"] as const)
+  for (const k of ["groupBy", "bySeason", "metric", "dir", "having", "limit"] as const)
     if (q[k] != null) out[k] = JSON.stringify(q[k]);
   return out;
 };

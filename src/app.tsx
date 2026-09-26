@@ -18,16 +18,16 @@
  * Decision 11: the view is chosen by the shape of the result, never by the classifier. The four
  * views, and the `if`s that choose between them, are `Answer` in views.tsx.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   FILTER_FIELDS, FILTER_UI, GROUP_BY, METRICS, grainOf, naturalDir,
   type FilterField, type FilterUi, type GroupBy, type MetricId, type Query,
 } from "./query";
-import { compile, roleOf } from "./sql";
+import { compile, qualifierFor, roleOf, settle } from "./sql";
 import { boot, type Db, type Row } from "./db";
 import { PEOPLE_SQL, classify, peopleFrom, type Classified, type People } from "./classify";
-import { Answer, show, words } from "./views";
+import { Answer, show, words, type Acts } from "./views";
 
 type Scalar = string | number | boolean;
 /** `search` is what the user types; `label` is what the chip shows once they have picked. */
@@ -38,7 +38,7 @@ const METRIC_IDS = Object.keys(METRICS) as MetricId[];
 
 // ── the query object, in the URL ──────────────────────────────────────────────────────────────
 const EMPTY: Query = { filters: {}, groupBy: null, metric: null };
-const isEmpty = (q: Query) => !q.metric && !q.groupBy && Object.keys(q.filters).length === 0;
+const isEmpty = (q: Query) => !q.metric && !q.groupBy && !q.bySeason && Object.keys(q.filters).length === 0;
 
 /**
  * ponytail: JSON in the hash. A readable `#batter=kohli&over=19` shares better and is a codec's
@@ -52,6 +52,8 @@ const readUrl = (): { q: Query; bad?: string } => {
   try {
     const raw = JSON.parse(decodeURIComponent(location.hash.slice(1))) as Query;
     const q: Query = { ...EMPTY, ...raw, filters: { ...raw.filters } };
+    // Links written before season became `bySeason` still open on the same answer.
+    if ((q.groupBy as string) === "season") Object.assign(q, { groupBy: null, bySeason: true });
     const unknown = [
       ...Object.keys(q.filters).filter((f) => !(f in FILTER_UI)),
       ...[q.groupBy].filter((g) => g && !(g in GROUP_BY)),
@@ -80,7 +82,10 @@ const writeUrl = (q: Query) =>
  */
 const OPTION_SQL = `
   WITH people AS (
-    SELECT person_id, any_value(name) AS short, any_value(full_name) AS wiki,
+    -- The title's disambiguator, "(Canada cricketer)", is not a name; the scorecard name beside it
+    -- already tells two people apart.
+    SELECT person_id, any_value(name) AS short,
+           regexp_replace(any_value(full_name), ' \\(.*\\)$', '') AS wiki,
            count(*) FILTER (runs IS NOT NULL) AS batted,
            count(*) FILTER (balls_bowled IS NOT NULL) AS bowled
     FROM innings_player GROUP BY 1),
@@ -90,14 +95,21 @@ const OPTION_SQL = `
     SELECT person_id, batted, bowled, coalesce(wiki, short) AS label,
            CASE WHEN wiki IS NULL OR wiki = short THEN short ELSE wiki || ' (' || short || ')' END AS search
     FROM people)
-  SELECT 'batter' AS field, person_id AS value, label, search FROM named WHERE batted > 0
-  UNION ALL SELECT 'bowler', person_id, label, search FROM named WHERE bowled > 0
-  UNION ALL SELECT 'team', batting_team, batting_team, batting_team FROM deliveries GROUP BY 2
-  UNION ALL SELECT 'batter_nat', batter_nat, batter_nat, batter_nat
+  -- A person is offered in order of how much they played, so "jas" reaches Bumrah before a
+  -- one-match namesake; everything else is alphabetical.
+  SELECT 'batter' AS field, person_id AS value, label, search, batted AS played FROM named WHERE batted > 0
+  UNION ALL SELECT 'bowler', person_id, label, search, bowled FROM named WHERE bowled > 0
+  -- Anyone can field, so everyone is offered, the most-capped first.
+  UNION ALL SELECT 'fielder', person_id, label, search, batted + bowled FROM named
+  UNION ALL SELECT 'team', batting_team, batting_team, batting_team, 0 FROM deliveries GROUP BY 2
+  UNION ALL SELECT 'opponent', batting_team, batting_team, batting_team, 0 FROM deliveries GROUP BY 2
+  -- The grounds used most come first: Wankhede before Buffalo Park.
+  UNION ALL SELECT 'venue', venue, venue, venue, count(DISTINCT match_id) FROM deliveries GROUP BY 2
+  UNION ALL SELECT 'batter_nat', batter_nat, batter_nat, batter_nat, 0
     FROM deliveries WHERE batter_nat IS NOT NULL GROUP BY 2
-  UNION ALL SELECT 'season', season::VARCHAR, season::VARCHAR, season::VARCHAR
+  UNION ALL SELECT 'season', season::VARCHAR, season::VARCHAR, season::VARCHAR, 0
     FROM deliveries GROUP BY 2
-  ORDER BY 1, 3`;
+  ORDER BY 1, 5 DESC, 3`;
 
 const optionsFrom = (rows: Row[]): Options => {
   const out: Options = {};
@@ -119,10 +131,6 @@ const blankValue = (field: FilterField, data: Options): unknown => {
   if (spec.many) return [];
   return optionsFor(field, data)[0]?.value ?? null;
 };
-
-/** A qualifier has to stand on the same table as the metric, so its default follows the grain. */
-const qualifierFor = (q: Query): MetricId =>
-  grainOf(q) === "innings_player" ? "innings" : roleOf(q) === "bowling" ? "balls_bowled" : "balls_faced";
 
 // ── the pieces a chip is made of ──────────────────────────────────────────────────────────────
 /**
@@ -200,20 +208,7 @@ function FilterValue({ field, value, data, onChange }: {
           </span>
         ))}
         {left.length > 24 ? (
-          <>
-            {/* 964 people is what <datalist> is for: native typeahead, keyboard included. */}
-            <input list={`dl-${field}`} placeholder={`add ${name}`} aria-label={`add ${name}`}
-                   onChange={(e) => {
-                     // ponytail: two people sharing a display name resolve to the first one.
-                     const hit = opts.find((o) => (o.search ?? o.label) === e.target.value);
-                     if (!hit) return;
-                     onChange([...chosen, hit.value]);
-                     e.target.value = "";
-                   }} />
-            <datalist id={`dl-${field}`}>
-              {left.map((o) => <option key={String(o.value)} value={o.search ?? o.label} />)}
-            </datalist>
-          </>
+          <Combo name={name} options={left} onPick={(v) => onChange([...chosen, v])} />
         ) : (
           <select value="" aria-label={`add ${name}`}
                   onChange={(e) => e.target.value && onChange([...chosen, cast(e.target.value)])}>
@@ -226,6 +221,117 @@ function FilterValue({ field, value, data, onChange }: {
   }
 
   return <Pick label={name} value={value as Scalar} options={opts} onChange={(v) => onChange(cast(v))} />;
+}
+
+/**
+ * Typeahead over 964 people. It was a native <datalist>, whose look belongs to the browser: Chrome
+ * drew its highlighted suggestion over the placeholder, so "rohi" and "add batter" sat on top of
+ * each other. This is the ARIA combobox pattern — arrows move, Enter takes, Escape closes — and it
+ * matches either spelling of a name anywhere in it, a name that starts with what was typed first.
+ */
+function Combo({ name, options, onPick }: { name: string; options: Option[]; onPick: (v: Scalar) => void }) {
+  const [text, setText] = useState("");
+  const [at, setAt] = useState(0);
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const needle = text.trim().toLowerCase();
+  const starts = (o: Option) => (o.search ?? o.label).toLowerCase().split(/[\s(]+/).some((w) => w.startsWith(needle));
+  const hits = needle
+    ? options.filter((o) => (o.search ?? o.label).toLowerCase().includes(needle))
+        .sort((a, b) => Number(starts(b)) - Number(starts(a))).slice(0, 8)
+    : [];
+  const shown = open && hits.length > 0;
+  const take = (o: Option) => { onPick(o.value); setText(""); setAt(0); };
+  return (
+    <span className="combo">
+      <input role="combobox" aria-expanded={shown} aria-controls={id} aria-autocomplete="list"
+             aria-activedescendant={shown ? `${id}-${at}` : undefined}
+             value={text} placeholder={`add ${name}`} aria-label={`add ${name}`} autoComplete="off" spellCheck={false}
+             onChange={(e) => { setText(e.target.value); setAt(0); setOpen(true); }}
+             onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+             onKeyDown={(e) => {
+               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                 e.preventDefault();
+                 setOpen(true);
+                 setAt((i) => (hits.length ? (i + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length : 0));
+               } else if (e.key === "Enter" && shown) {
+                 e.preventDefault();
+                 take(hits[at]!);
+               } else if (e.key === "Escape") {
+                 if (shown) e.stopPropagation();
+                 setOpen(false);
+               }
+             }} />
+      {shown && (
+        <ul className="options" role="listbox" id={id} aria-label={`${name}s`}>
+          {hits.map((o, i) => (
+            // mousedown, not click: the input's blur would close the list before a click landed.
+            <li key={String(o.value)} id={`${id}-${i}`} role="option" aria-selected={i === at}
+                onMouseDown={(e) => { e.preventDefault(); take(o); }} onMouseMove={() => setAt(i)}>
+              {o.label}
+              {o.search && o.search !== o.label && <span>{o.search.slice(o.label.length).trim().replace(/^\(|\)$/g, "")}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </span>
+  );
+}
+
+/**
+ * The one way to say an answer is wrong or a question is missing. Decided with the owner: no
+ * accounts, no server, no public board — a Google Form they own, posted to from the browser, so the
+ * question and the query that answered it land in a sheet they can sort. The form's response page
+ * sends no CORS headers, so the post is `no-cors` and its outcome cannot be read: "sent" means the
+ * browser sent it. One per question per browser, remembered, so nobody reports the same answer twice.
+ *
+ * ponytail: the endpoint is public, so anyone can post junk to it — which lands only in the owner's
+ * own sheet. The day that matters, the upgrade is a Turnstile token checked by one serverless
+ * function, and nothing else here moves.
+ *
+ * FEEDBACK_FORM is the form's "Get pre-filled link", with the three answers filled in as QUESTION,
+ * QUERY and NOTE. Empty, the button does not render.
+ */
+const FEEDBACK_FORM =
+  "https://docs.google.com/forms/d/e/1FAIpQLSfeH4Dwbi4NczvIhpk88n8ZC4eucv2EewOZ_KlPtIksX6rggg/viewform?usp=pp_url&entry.1422550980=QUESTION&entry.201667762=QUERY&entry.2083760941=NOTE";
+
+const feedbackFields = (() => {
+  if (!FEEDBACK_FORM) return null;
+  const url = new URL(FEEDBACK_FORM);
+  const field = (v: string) => [...url.searchParams].find(([, x]) => x === v)?.[0];
+  return { action: url.origin + url.pathname.replace(/\/viewform$/, "/formResponse"),
+           question: field("QUESTION"), query: field("QUERY"), note: field("NOTE") };
+})();
+
+function Report({ question, q }: { question: string; q: Query | null }) {
+  const key = `reported:${question}|${JSON.stringify(q)}`;
+  const seen = () => { try { return localStorage.getItem(key) !== null; } catch { return false; } };
+  const [state, setState] = useState<"idle" | "open" | "sent">(seen() ? "sent" : "idle");
+  const [note, setNote] = useState("");
+  useEffect(() => setState(seen() ? "sent" : "idle"), [key]);
+  if (!feedbackFields) return null;
+  const f = feedbackFields;
+  const send = () => {
+    const body = new URLSearchParams();
+    if (f.question) body.set(f.question, question || "(built with chips)");
+    if (f.query) body.set(f.query, q ? location.href : "(nothing ran)");
+    if (f.note) body.set(f.note, note.trim());
+    void fetch(f.action, { method: "POST", mode: "no-cors", body }).catch(() => {});
+    try { localStorage.setItem(key, "1"); } catch { /* private mode: once this visit */ }
+    setState("sent");
+  };
+  if (state === "sent") return <p className="report" role="status">Thanks — that question is on the list.</p>;
+  if (state === "idle") return (
+    <p className="report"><button onClick={() => setState("open")}>Not what you asked? Tell us</button></p>
+  );
+  return (
+    <form className="report open" onSubmit={(e) => { e.preventDefault(); send(); }}>
+      <input autoFocus value={note} onChange={(e) => setNote(e.target.value)} maxLength={300}
+             placeholder="What were you after? (optional)" aria-label="what you were after" />
+      <button type="submit">send</button>
+      <button type="button" className="quiet" onClick={() => setState("idle")}>cancel</button>
+    </form>
+  );
 }
 
 // ── the theme ─────────────────────────────────────────────────────────────────────────────────
@@ -275,17 +381,40 @@ let booting: Promise<Db> | null = null;
 /** The one real wait in the product, said step by step rather than spun. `boot` names the first two. */
 const BOOT = ["downloading the database", "reading 19 seasons", "getting the chips ready"];
 
-/** One of each view, so the empty state shows what the chips can hold. Ids as in cases.ts. */
+/**
+ * Where to start: ten questions, each a different thing the app can do, and together every kind
+ * of answer — a stat line, a season chart, a comparison, a ranked table. Each is the object its own
+ * words classify to, built through `settle` so its defaults are the chips a typed question gets.
+ * Ids as in cases.ts. The smoke test clicks the second and third; keep them where they are.
+ */
+const KOHLI = "ba607b88";
 const EXAMPLES: { text: string; view: string; q: Query }[] = [
-  { text: "Kohli against left-arm pace", view: "a stat line",
-    q: { filters: { batter: ["ba607b88"], bowler_arm: "left", bowler_kind: "pace" }, groupBy: null, metric: null } },
-  { text: "Kohli, season by season", view: "a chart",
-    q: { filters: { batter: ["ba607b88"] }, groupBy: "season", metric: null } },
-  { text: "Most sixes in 2024", view: "a ranked table",
-    q: { filters: { season: [2024] }, groupBy: "batter", metric: "sixes", limit: 10 } },
-  { text: "Chahal to left- and right-handers", view: "a split",
-    q: { filters: { bowler: ["57ee1fde"] }, groupBy: "batter_hand", metric: null } },
+  { text: "CSK vs MI head to head", view: "rivalry",
+    q: { filters: { team: ["Chennai Super Kings"], opponent: ["Mumbai Indians"] }, groupBy: null, metric: null } },
+  { text: "Kohli vs Rohit strike rate over the seasons", view: "season by season",
+    q: { filters: { batter: [KOHLI, "740742ef"] }, groupBy: "batter", metric: "strike_rate", bySeason: true } },
+  { text: "Best bowlers against Kohli", view: "matchup",
+    q: settle({ filters: { batter: [KOHLI] }, groupBy: "bowler", metric: null }) },
+  { text: "Highest individual scores", view: "records",
+    q: settle({ filters: {}, groupBy: "player_innings", metric: "runs" }) },
+  { text: "Most runs each season", view: "orange caps",
+    q: settle({ filters: {}, groupBy: "batter", metric: "runs", bySeason: true }) },
+  { text: "Best bowling figures in an innings", view: "records",
+    q: settle({ filters: {}, groupBy: "player_innings", metric: "wickets" }) },
+  { text: "Bat or field after winning the toss", view: "the toss",
+    q: settle({ filters: {}, groupBy: "toss_decision", metric: null }) },
+  { text: "Kohli at the Chinnaswamy", view: "at a ground",
+    q: { filters: { batter: [KOHLI], venue: ["M Chinnaswamy Stadium"] }, groupBy: null, metric: null } },
+  { text: "Sooryavanshi balls per six", view: "balls per six",
+    q: { filters: { batter: ["470f446b"] }, groupBy: null, metric: "balls_per_six" } },
+  { text: "Best bowling strike rate, min 500 balls", view: "balls per wicket",
+    q: settle({ filters: {}, groupBy: "bowler", metric: "bowling_strike_rate", having: { metric: "balls_bowled", min: 500 } }) },
 ];
+
+/** What one row of the answer means, said beside the row count. */
+const meansOf = (q: Query) =>
+  q.groupBy ? `one row per ${words(q.groupBy)}${q.bySeason ? " per season" : ""}`
+  : q.bySeason ? "one row per season" : "one row: everything that matched, added together";
 
 /** What the text box has to say about the question it last read. Any chip edit makes it stale. */
 type Asked = { reading: true; text: string } | ({ reading: false; text: string; taken: string[] } & Classified);
@@ -301,7 +430,7 @@ export function App() {
   const [failed, setFailed] = useState<string | null>(null);
   const [data, setData] = useState<Options>({});
   /** Carries the query it answered: rows are read against that one, never the one being typed. */
-  const [result, setResult] = useState<{ q: Query; sql?: string; rows?: Row[]; error?: string } | null>(null);
+  const [result, setResult] = useState<{ q: Query; rows?: Row[]; trend?: Row[]; total?: Row[]; error?: string } | null>(null);
   const [people, setPeople] = useState<People>({});
   const [asked, setAsked] = useState<Asked | null>(null);
   /** A question typed while the data is still arriving runs the moment it lands. */
@@ -348,9 +477,16 @@ export function App() {
       }
       try {
         const rows = await db.query(sql);
-        if (live) setResult({ q, sql, rows });
+        // The other half of the same question, when the answer has room for it: one row or a
+        // comparison draws its seasons, and a season chart sums them. A few milliseconds each, and
+        // a second answer that fails costs only itself.
+        const also = async (x: Query) => db.query(compile(x)).catch(() => undefined);
+        const trend = !q.bySeason && rows.length <= 3 && q.limit == null && q.groupBy !== "team_innings"
+          ? await also({ ...q, bySeason: true }) : undefined;
+        const total = q.bySeason && q.limit == null ? await also({ ...q, bySeason: undefined }) : undefined;
+        if (live) setResult({ q, rows, trend, total });
       } catch (e) {
-        if (live) setResult({ q, sql, error: (e as Error).message });
+        if (live) setResult({ q, error: (e as Error).message });
       }
     })();
     return () => { live = false; };
@@ -393,7 +529,17 @@ export function App() {
   };
 
   const patch = (p: Partial<Query>) => set({ ...q, ...p });
-  const setFilter = (f: FilterField, v: unknown) => patch({ filters: { ...q.filters, [f]: v } });
+  /** A reshaped question gets what a ranked list cannot do without, as chips. See `settle`. */
+  const reshape = (p: Partial<Query>) => set(settle({ ...q, ...p }));
+  const setFilter = (f: FilterField, v: unknown) => {
+    const filters = { ...q.filters, [f]: v };
+    // A second player is someone to compare, not to add to the first: each gets a row, a line.
+    // Removing the "one row per" chip pools them, and the hint below says so.
+    const split = (f === "batter" || f === "bowler" || f === "fielder") && !q.groupBy && Array.isArray(v) && v.length === 2 &&
+      ((q.filters[f] as unknown[] | undefined)?.length ?? 0) < 2;
+    if (split) return reshape({ filters, groupBy: f });
+    patch({ filters });
+  };
   // A removed chip takes the focus with it, so the keyboard goes back to the menu that adds one.
   const removing = (drop: () => void) => () => { drop(); requestAnimationFrame(() => addMenu.current?.focus()); };
   const dropFilter = (f: FilterField) => {
@@ -402,23 +548,38 @@ export function App() {
   };
   /** A metric at another grain takes its qualifier with it; corpus.ts calls that mismatch a bug. */
   const setMetric = (m: MetricId | null) => {
-    const next: Query = { ...q, metric: m };
+    const next: Query = { ...q, metric: m, dir: null };
     if (!m || (next.having && METRICS[next.having.metric].grain !== grainOf(next))) next.having = null;
-    if (!m) next.dir = null;
-    set(next);
+    set(settle(next));
   };
+  /** A table heading re-ranks, and pressing the ranked one turns it round. */
+  const act: Acts = {
+    metric: setMetric,
+    sort: (m) => {
+      if (q.metric !== m) return setMetric(m);
+      const flipped = (q.dir ?? naturalDir(m)) === "asc" ? "desc" : "asc";
+      patch({ dir: flipped === naturalDir(m) ? null : flipped });
+    },
+  };
+  /** Season by season, a leaderboard's top ten becomes each season's leader, and back. */
+  const setBySeason = (on: boolean) =>
+    patch({ bySeason: on || undefined, limit: q.limit === (on ? 10 : 1) ? (on ? 1 : 10) : q.limit });
 
+  // What the answer is about comes first — the statistic and the shape — and then what narrows it.
   const unset = [
-    ...FILTER_FIELDS.filter((f) => q.filters[f] === undefined),
-    ...(q.groupBy ? [] : ["groupBy"]),
     ...(q.metric ? [] : ["metric"]),
+    ...(q.groupBy ? [] : ["groupBy"]),
+    ...(q.bySeason ? [] : ["season by season"]),
     ...(q.metric && !q.dir ? ["dir"] : []),
     ...(q.metric && !q.having ? ["at least"] : []),
     ...(q.groupBy && q.limit == null ? ["top"] : []),
+    ...FILTER_FIELDS.filter((f) => q.filters[f] === undefined),
   ];
+  const MENU: Record<string, string> = { metric: "stat", groupBy: "one row per" };
   const add = (what: string) => {
     fresh.current = what;
-    if (what === "groupBy") return patch({ groupBy: "batter" });
+    if (what === "groupBy") return reshape({ groupBy: "batter" });
+    if (what === "season by season") return setBySeason(true);
     if (what === "metric") return setMetric(roleOf(q) === "bowling" ? "wickets" : "runs");
     if (what === "dir") return patch({ dir: q.metric && naturalDir(q.metric) === "desc" ? "asc" : "desc" });
     if (what === "at least") return patch({ having: { metric: qualifierFor(q), min: 200 } });
@@ -436,15 +597,17 @@ export function App() {
    */
   const pooled = (Object.keys(q.filters) as FilterField[])
     .map((f) => ({ f, spec: FILTER_UI[f] as FilterUi, v: q.filters[f] }))
-    .find(({ spec, v }) => spec.splitBy && Array.isArray(v) && v.length > 1 && q.groupBy !== spec.splitBy);
+    .find(({ spec, v }) => spec.splitBy && Array.isArray(v) && v.length > 1 &&
+      (spec.splitBy === "season" ? !q.bySeason : q.groupBy !== spec.splitBy));
 
   const read = asked && !asked.reading ? asked : null;
   const busy = Boolean(asked?.reading) || pending != null;
 
   return (
     <MotionConfig reducedMotion="user">
-    {/* The page is a drawing sheet: two rails bound the column and a rule opens each section.
-        All of it is borders in ui.css — nothing here draws a line. */}
+    {/* The page is a drawing sheet: two rails bound the column, and one rule under the masthead.
+        The question and its answer are one sheet, so nothing cuts between them. All of it is
+        borders in ui.css — nothing here draws a line. */}
     <div className="page">
       <header className="sheet">
         <div className="col masthead">
@@ -461,9 +624,8 @@ export function App() {
         </div>
       </header>
 
-      <section className="sheet" aria-labelledby="ask-title">
-        <div className="col" data-n="01" data-name="Ask">
-          <p className="eyebrow">Sheet 01 · Ask</p>
+      <main className="sheet">
+        <div className="col">
           <h1 id="ask-title">Every IPL ball since 2008. <span>Ask it plainly.</span></h1>
           <p className="lede">
             Type a question in plain English. It becomes a row of chips you can read and correct,
@@ -492,6 +654,15 @@ export function App() {
             {!db ? <span className="waiting">{failed ? "—" : `${status}…`}</span> : (
               <div className="builder" aria-label="the question" role="group">
                 <AnimatePresence initial={false}>
+                  {/* The statistic leads, because it is what the answer is about. A ranked list is
+                      "ranked by" it; anything else simply shows it. */}
+                  {q.metric && (
+                    <Chip key="metric" id="metric" name={q.limit != null ? "ranked by" : "stat"} onRemove={removing(() => setMetric(null))}>
+                      <Pick label="statistic" value={q.metric} onChange={(v) => setMetric(v as MetricId)}
+                            options={METRIC_IDS.map((m) => ({ value: m, label: words(m) }))} />
+                    </Chip>
+                  )}
+
                   {(Object.keys(q.filters) as FilterField[]).map((f) => (
                     <Chip key={f} id={f} name={f} onRemove={removing(() => dropFilter(f))}>
                       <FilterValue field={f} value={q.filters[f]} data={data} onChange={(v) => setFilter(f, v)} />
@@ -500,15 +671,14 @@ export function App() {
 
                   {q.groupBy && (
                     <Chip key="groupBy" id="groupBy" name="one row per" onRemove={removing(() => patch({ groupBy: null, limit: null }))}>
-                      <Pick label="one row per" value={q.groupBy} onChange={(v) => patch({ groupBy: v as GroupBy })}
+                      <Pick label="one row per" value={q.groupBy} onChange={(v) => reshape({ groupBy: v as GroupBy })}
                             options={Object.keys(GROUP_BY).map((g) => ({ value: g, label: words(g) }))} />
                     </Chip>
                   )}
 
-                  {q.metric && (
-                    <Chip key="metric" id="metric" name="ranked by" onRemove={removing(() => setMetric(null))}>
-                      <Pick label="ranked by" value={q.metric} onChange={(v) => setMetric(v as MetricId)}
-                            options={METRIC_IDS.map((m) => ({ value: m, label: words(m) }))} />
+                  {q.bySeason && (
+                    <Chip key="bySeason" id="season by season" name="season by season" onRemove={removing(() => setBySeason(false))}>
+                      {null}
                     </Chip>
                   )}
 
@@ -550,7 +720,7 @@ export function App() {
                   <motion.span key="controls" className="controls" layout="position" transition={CHIP.transition}>
                     <select ref={addMenu} className="add" value="" aria-label="add a chip" onChange={(e) => e.target.value && add(e.target.value)}>
                       <option value="">+ add</option>
-                      {unset.map((u) => <option key={u} value={u}>{words(u)}</option>)}
+                      {unset.map((u) => <option key={u} value={u}>{MENU[u] ?? words(u)}</option>)}
                     </select>
                     {!isEmpty(q) && <button className="clear" onClick={() => set(EMPTY)}>clear</button>}
                   </motion.span>
@@ -558,13 +728,8 @@ export function App() {
               </div>
             )}
           </div>
-        </div>
-      </section>
 
-      <section className="sheet answer-sheet" aria-label="the answer">
-        <div className="col" data-n="02" data-name="Answer">
-          <p className="eyebrow">Sheet 02 · Answer</p>
-
+          <section className="answer-area" aria-label="the answer">
           {/* Everything the app has to admit sits in one place, above whatever it answered. */}
           {read?.error && (
             <p className="hint" role="status">
@@ -581,7 +746,9 @@ export function App() {
           {pooled && (
             <p className="hint">
               {(pooled.v as Scalar[]).length} {words(pooled.f)}s are added together into one row.{" "}
-              <button onClick={() => patch({ groupBy: pooled.spec.splitBy! })}>give each one its own row</button>
+              <button onClick={() => pooled.spec.splitBy === "season" ? setBySeason(true) : reshape({ groupBy: pooled.spec.splitBy as GroupBy })}>
+                give each one its own row
+              </button>
             </p>
           )}
           {broken && <p className="decline" role="status">That link does not fit the vocabulary: {broken}.</p>}
@@ -626,7 +793,11 @@ export function App() {
               <ul className="examples">
                 {EXAMPLES.map((x) => (
                   <li key={x.text}>
-                    <button onClick={() => set(x.q)}><span>{x.view}</span>{x.text}</button>
+                    <button onClick={() => {
+                      // The box says the question the chips now hold, not the last one typed.
+                      if (askBox.current) askBox.current.value = x.text;
+                      set(x.q);
+                    }}><span>{x.view}</span>{x.text}</button>
                   </li>
                 ))}
               </ul>
@@ -634,25 +805,20 @@ export function App() {
           )}
 
           {result?.rows && (
-            <Answer rows={result.rows} q={result.q}
-                    means={result.q.groupBy ? `one row per ${words(result.q.groupBy)}`
-                                            : "one row: everything that matched, added together"} />
+            <Answer rows={result.rows} q={result.q} trend={result.trend} total={result.total}
+                    means={meansOf(result.q)} act={act} />
           )}
 
-          {result?.sql && (
-            <details className="sql">
-              <summary>the SQL this ran</summary>
-              <pre>{result.sql}</pre>
-            </details>
+          {/* Anything that ran can be wrong, and a question that fits nothing is the one most worth hearing. */}
+          {db && (result?.rows || (read && isEmpty(q))) && (
+            <Report question={read?.text ?? ""} q={isEmpty(q) ? null : q} />
           )}
-        </div>
-      </section>
+          </section>
 
-      <footer className="sheet">
-        <div className="col">
-          Match data from <a href="https://cricsheet.org">Cricsheet</a>, under ODC-BY. Runs entirely in your browser.
+          {/* ODC-BY asks for attribution wherever the data is used in public. */}
+          <p className="credit">Ball-by-ball data from <a href="https://cricsheet.org">Cricsheet</a> (ODC-BY).</p>
         </div>
-      </footer>
+      </main>
     </div>
     </MotionConfig>
   );
