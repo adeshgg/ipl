@@ -53,8 +53,9 @@ let exact = 0, errors = 0, ms = 0, oneClick = 0;
 
 const supported = CASES.filter((cs) => cs.expect);
 console.log(`\nclassifying ${supported.length} questions (threshold ${THRESHOLD})\n`);
-// One at a time. Parallel requests from one IP tripped classifier.dev's "anonymous proxy
-// traffic" guard (403, proxy_requires_payment) on a mobile carrier's shared address.
+// One at a time: the free tier runs at most four requests per IP at once. The 403 "anonymous proxy
+// traffic" guard is not about pace — it refuses a carrier's shared IPv4 address outright, which is
+// why the script asks Node for IPv6 first (`package.json`). See *What the eval found* in NOTES.md.
 for (const cs of supported) {
   await (async () => {
     const t = performance.now();

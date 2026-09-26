@@ -27,9 +27,11 @@ const URL = "https://classifier.dev/v1/classify";
  * three runs: 99.7% correct above 0.95, 49/50 at 0.90-0.95, and under 60% below 0.90. Raising it
  * to 0.95 was tried and cost 7 exact parses for one error — and a dropped filter is not safe
  * either: "Rohit vs spin" without the spin is Rohit's career line, the original reported bug.
- * The 0.6-0.9 band is decision 13's job: a chip that opens showing the alternatives.
+ * Lowered from 0.90 on 2026-09-27: 85/89 exact against 81, but 0.80-0.90 is ~77% right, and two
+ * answers at 0.82 applied wrong filters (see *The bar at 0.80* in NOTES.md).
+ * The 0.5-0.8 band is decision 13's job: a chip that opens showing the alternatives.
  */
-export const THRESHOLD = 0.9;
+export const THRESHOLD = 0.8;
 
 /**
  * The gazetteer, read out of the Parquet: both spellings, because Cricsheet writes "V Kohli" and
