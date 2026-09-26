@@ -203,6 +203,9 @@ export const METRICS = {
   // both sides, which the one template cannot do without doubling rows; `pnpm sql` states the gap.
   matches: { sql: PLAYED, grain: "deliveries", family: "team", desc: "matches played" },
   wins: { sql: WON, grain: "deliveries", family: "team", desc: "matches won, super-over wins included" },
+  // A no-result is neither, so matches minus wins is not the losses: the head-to-head's pie needs both.
+  losses: { sql: `${PLAYED} FILTER (winner = bowling_team)`, grain: "deliveries", family: "team", desc: "matches lost",
+            why: "A side's record reads won, lost and no result; the head-to-head draws all three, and matches minus wins would count a washout as a loss." },
   win_pct: { sql: ratio(WON, PLAYED, 100), grain: "deliveries", family: "team", rate: true, desc: "percentage of matches won" },
   titles: { sql: `${PLAYED} FILTER (stage = 'Final' AND winner = batting_team)`, grain: "deliveries", family: "team",
             desc: "IPL titles — finals won" },
