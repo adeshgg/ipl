@@ -17,11 +17,12 @@
 import { DuckDBInstance } from "@duckdb/node-api";
 import { CASES, CATEGORIES, byCategory } from "./cases";
 import { PEOPLE_SQL, peopleFrom } from "./classify";
-import { headToHead, lex, nearMisses } from "./lexer";
+import { lex, nearMisses } from "./lexer";
 import {
   FILTER_FIELDS, GROUP_BY, METRICS, naturalDir, grainOf,
   type FilterField, type GroupBy, type MetricId,
 } from "./query";
+import { settle } from "./sql";
 
 const problems: string[] = [];
 const fail = (id: string, msg: string) => problems.push(`${id}: ${msg}`);
@@ -31,6 +32,7 @@ const demand = {
   filter: new Map<FilterField, string[]>(),
   groupBy: new Map<GroupBy, string[]>(),
   metric: new Map<MetricId, string[]>(),
+  bySeason: [] as string[],
 };
 const note = <K>(m: Map<K, string[]>, k: K, id: string) => m.set(k, [...(m.get(k) ?? []), id]);
 
@@ -45,6 +47,7 @@ for (const cs of CASES) {
     note(demand.filter, k, cs.id);
   }
   if (q.groupBy) note(demand.groupBy, q.groupBy, cs.id);
+  if (q.bySeason) demand.bySeason.push(cs.id);
   if (q.metric) note(demand.metric, q.metric, cs.id);
   if (q.having) note(demand.metric, q.having.metric, cs.id);
 
@@ -60,6 +63,10 @@ for (const cs of CASES) {
   if (q.limit != null && q.groupBy === null) fail(cs.id, "has a limit but no groupBy, so it returns one row");
   if (q.metric === null && q.groupBy === null && Object.keys(q.filters).length === 0)
     fail(cs.id, "is entirely empty — nothing would run");
+  // The defaults a ranked list gets are chips, so a label must already carry them.
+  const settled = settle(q);
+  if (JSON.stringify(settled) !== JSON.stringify(q))
+    fail(cs.id, `is missing the defaults it would be given: ${JSON.stringify(settled)}`);
 }
 
 // ── The lexer: what it owns, it must get exactly right ───────────────────────────────────────
@@ -76,25 +83,32 @@ for (const cs of CASES) {
   const f = q.filters;
   const got: Record<string, [unknown, unknown]> = {
     people: [sorted(lx.mentions.filter((m) => m.kind === "player").map((m) => m.id)),
-             sorted([...(f.batter ?? []), ...(f.bowler ?? [])])],
-    team: [sorted(lx.mentions.filter((m) => m.kind === "franchise").map((m) => m.id)), sorted(f.team)],
+             sorted([...(f.batter ?? []), ...(f.bowler ?? []), ...(f.fielder ?? [])])],
+    team: [sorted(lx.mentions.filter((m) => m.kind === "franchise" && m.side === "team").map((m) => m.id)), sorted(f.team)],
+    opponent: [sorted(lx.mentions.filter((m) => m.side === "opponent").map((m) => m.id)), sorted(f.opponent)],
+    venue: [sorted(lx.mentions.filter((m) => m.kind === "venue").map((m) => m.id)), sorted(f.venue)],
+    stage: [lx.stage, f.stage],
     season: [lx.seasons, f.season], phase: [lx.phaseHint, f.phase], over: [lx.overRange, f.over],
-    position: [lx.battingPositions, f.position], "at least": [lx.qualifier?.value, q.having?.min],
+    position: [lx.battingPositions, f.position],
+    // Unsaid, a floor is the default a ranked list gets, which `settle` fills and the label carries.
+    "at least": [lx.qualifier?.value ?? settle({ ...q, having: null }).having?.min, q.having?.min],
+    "season by season": [lx.bySeason, q.bySeason ?? false],
   };
-  // The lexer always has a top-N (10 when unsaid); only a leaderboard applies it.
-  if (q.limit != null) got.top = [lx.limit, q.limit];
+  // Unsaid, a top-N is ten, or each season's leader; only a leaderboard applies it.
+  if (q.limit != null) got.top = [lx.limit ?? (q.bySeason ? 1 : 10), q.limit];
+  // A superlative on a role, when the lexer hears one, must be the role the rows are.
+  if (lx.ranked) got["ranked role"] = [lx.ranked, q.groupBy];
+  if (lx.figures) got.figures = [["player_innings", "wickets"], [q.groupBy, q.metric]];
   const wrong = Object.entries(got).filter(([, [a, b]]) => !same(a, b));
   for (const [k, [a, b]] of wrong) fail(cs.id, `the lexer read ${k} as ${JSON.stringify(a ?? null)}, labelled ${JSON.stringify(b ?? null)}`);
   if (!wrong.length) lexed++;
 }
 
-// The text box's two refusals: a word one typo from a player, and a head-to-head of two teams.
-// Neither may fire on a question it has no business with, and each must fire on the one it is for.
+// The text box's one refusal: a word one typo from a player. It may not fire on a question it has
+// no business with, and must fire on the one it is for.
 for (const cs of CASES) {
   const lx = lex(cs.q, people);
   for (const m of nearMisses(lx.masked, people)) fail(cs.id, `"${m.word}" read as a misspelt ${m.canonical}`);
-  if (headToHead(cs.q, lx.mentions) !== (cs.unsupported === true))
-    fail(cs.id, `head-to-head is ${!cs.unsupported}, expected ${cs.unsupported === true}`);
 }
 const typo = nearMisses(lex("Kohly vs spin", people).masked, people)[0]?.canonical;
 if (typo !== "Virat Kohli") fail("Kohly vs spin", `expected a near miss for Virat Kohli, got ${typo ?? "none"}`);
@@ -134,6 +148,9 @@ for (const [kind, m] of [["filter", demand.filter], ["groupBy", demand.groupBy],
   for (const [k, cs] of [...m].sort((a, b) => b[1].length - a[1].length))
     console.log(`    ${String(k).padEnd(18)} ${String(cs.length).padStart(2)}  ${bar(cs.length)}`);
 }
+
+if (!demand.bySeason.length) fail("bySeason", "nothing demands it — delete it");
+console.log(`  bySeason           ${String(demand.bySeason.length).padStart(2)}  ${bar(demand.bySeason.length)}`);
 
 if (undemanded.length) {
   console.log("\nundemanded — in the vocabulary, asked for by nobody");

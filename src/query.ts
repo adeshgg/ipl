@@ -41,6 +41,17 @@ export interface Filters {
   over?: [number, number];
   /** Franchise names, canonical. Filters the side the subject was playing for. */
   team?: string[];
+  /**
+   * Franchise names: the side the subject played AGAINST, the other half of `team`. "CSK vs MI head
+   * to head" is `team: [CSK]` and `opponent: [MI]` — CSK's record in those matches, no new mode.
+   */
+  opponent?: string[];
+  /** Ground names, canonical: the ETL folds 60 raw strings into 36. */
+  venue?: string[];
+  /** League games, the playoffs (every knockout, the final among them), or the final alone. */
+  stage?: "league" | "playoffs" | "final";
+  /** Person ids of the fielder or keeper credited with a catch or a stumping. */
+  fielder?: string[];
   /** 1 = batting first, 2 = chasing. */
   innings?: 1 | 2;
   /** Did the side the subject was playing for win. */
@@ -53,29 +64,44 @@ export interface Filters {
  * "Kohli versus Bumrah" is two filters and no group, "Compare Ashwin and Jadeja" is a bowler
  * filter holding two ids and `groupBy: "bowler"`.
  */
+/**
+ * `list` marks a group whose rows are a list to rank — a leaderboard, capped at ten by `settle` —
+ * rather than a split into a few named parts. `own` is the filter holding that group's named ids:
+ * with ids in it the rows are a comparison of those, with none a leaderboard of everyone.
+ */
 export const GROUP_BY = {
-  batter: { column: "batter", label: "batter_name", why: null },
-  bowler: { column: "bowler", label: "bowler_name", why: null },
+  batter: { column: "batter", label: "batter_name", list: true, own: "batter", why: null },
+  bowler: { column: "bowler", label: "bowler_name", list: true, own: "bowler", why: null },
   /**
    * `team` is the side the SUBJECT played for, exactly like the `team` filter — so it reads as
    * `batting_team` on a batting question and `bowling_team` on a bowling one. `sql.ts` resolves it.
    */
-  team: { column: "team", label: null, why: null },
+  team: { column: "team", label: null, list: true, own: "team", why: null },
   /** One row = one team's innings. Highest team total, most sixes in an innings. */
-  team_innings: { column: "match_id, innings", label: "team", why: null },
+  team_innings: { column: "match_id, innings", label: "team", list: true, why: null },
+  /**
+   * One row = one player's innings: a single score, a single spell. The highest individual scores
+   * and the best figures are a list of these, where `highest_score` could only give each batter his
+   * best once. `player` is the batter on a batting question and the bowler on a bowling one.
+   */
+  player_innings: { column: "match_id, innings, player", label: "player_name", list: true, why: null },
+  fielder: { column: "fielder", label: "fielder_name", list: true, own: "fielder", why: null },
+  player_of_match: { column: "player_of_match", label: "player_of_match_name", list: true, why: null },
   batter_hand: { column: "batter_hand", label: null, why: null },
   bowler_kind: { column: "bowler_kind", label: null, why: null },
-  season: {
-    column: "season",
-    label: null,
-    why: "No corpus question asks for a per-season breakdown, but decision 11 routes " +
-         "season-keyed results to the chart view, which would otherwise be unreachable.",
-  },
+  toss_decision: { column: "toss_decision", label: null, why: null },
 } as const;
+// Season is not in here. It is `bySeason` on the query, because it combines with any group above:
+// "Kohli vs Rohit, season by season" is one row per batter per season, and a single `groupBy`
+// could only ever say one of the two — which is how two batters' lines came back pooled.
 export type GroupBy = keyof typeof GROUP_BY;
 
-/** Batting or bowling. The lexer needs it to read "minimum 1000 balls" — see `qualifierMetric`. */
-export type MetricFamily = "batting" | "bowling" | "team";
+/**
+ * Whose numbers these are, which picks the display bundle and the side `team` means. The lexer needs
+ * it to read "minimum 1000 balls" — see `qualifierMetric`. `toss` and `award` are about matches,
+ * each its own bundle so a player-of-the-match list is not padded with toss columns.
+ */
+export type MetricFamily = "batting" | "bowling" | "fielding" | "team" | "toss" | "award";
 
 interface MetricDef {
   /** The aggregate expression, over whatever rows survived the WHERE. See `EXPRESSIONS` below. */
@@ -97,6 +123,12 @@ interface MetricDef {
   rate?: true;
   /** Shown to the classifier as the option description, and to the user on the chip. */
   desc: string;
+  /** Left out of the display bundle: shown only when asked for, so a stat line stays readable. */
+  asked?: true;
+  /** Rows level on this metric are ordered by fewer of that one: 6/12 above 6/14. */
+  then?: string;
+  /** Only means something when one row is this group: an award is counted per award winner. */
+  needs?: GroupBy;
   /** Non-null only when no corpus question demands it. Printed by `pnpm corpus`. */
   why?: string;
 }
@@ -129,6 +161,13 @@ const PLAYED = "count(DISTINCT match_id)";
 const ratio = (num: string, den: string, scale = 1) =>
   `round(${scale === 1 ? "" : `${scale.toFixed(1)} * `}${num} / nullif(${den}, 0), 2)`;
 
+/** Sixes and fours are counted off the bat, all-run or not. */
+const SIXES = "count(*) FILTER (runs_batter = 6)";
+/** `is_ball`, because a non-striker's run-out row carries the dismissal of the ball it copies. */
+const FIELDED = (kinds: string) => `count(*) FILTER (is_ball AND dismissal_kind IN (${kinds}))`;
+/** A tie is won in the super over; the ETL writes that side as the winner. */
+const WON = `${PLAYED} FILTER (winner = batting_team)`;
+
 const INNINGS_GRAIN =
   "Not demanded by the 61, which are matchup-heavy. Decision 1 says innings_player exists " +
   "precisely for these, and 'most centuries by an overseas batter' is the question it exists " +
@@ -140,23 +179,51 @@ export const METRICS = {
   runs: { sql: "sum(runs_batter)", asTeam: "sum(runs_total)", grain: "deliveries", family: "batting", desc: "runs scored — by a batter, or a team's total" },
   balls_faced: { sql: FACED, grain: "deliveries", family: "batting", desc: "balls faced, excluding wides" },
   fours: { sql: "count(*) FILTER (runs_batter = 4)", grain: "deliveries", family: "batting", desc: "fours hit", why: "Batting display bundle only; no question sorts by it." },
-  sixes: { sql: "count(*) FILTER (runs_batter = 6)", grain: "deliveries", family: "batting", desc: "sixes hit" },
+  sixes: { sql: SIXES, grain: "deliveries", family: "batting", desc: "sixes hit" },
   dismissals: { sql: OUT, grain: "deliveries", family: "batting", desc: "times out", why: "Batting display bundle only; no question sorts by it." },
   average: { sql: ratio("sum(runs_batter)", OUT), grain: "deliveries", family: "batting", rate: true, desc: "batting average — runs per dismissal, not per innings" },
   strike_rate: { sql: ratio("sum(runs_batter)", FACED, 100), grain: "deliveries", family: "batting", rate: true, desc: "runs per 100 balls faced" },
+  balls_per_six: { sql: ratio(FACED, SIXES), grain: "deliveries", family: "batting", lowerBetter: true, rate: true, asked: true,
+                   desc: "balls faced per six hit — how often a batter clears the rope; lower is better" },
   // ── bowling, ball grain ──
-  wickets: { sql: WKTS, grain: "deliveries", family: "bowling", desc: "wickets credited to the bowler, excluding run-outs" },
+  wickets: { sql: WKTS, grain: "deliveries", family: "bowling", then: "runs_conceded", desc: "wickets credited to the bowler, excluding run-outs — with one row per innings, the best bowling figures" },
   runs_conceded: { sql: CONCEDED, grain: "deliveries", family: "bowling", desc: "runs conceded, excluding byes and leg-byes" },
   balls_bowled: { sql: LEGAL, grain: "deliveries", family: "bowling", desc: "legal balls bowled" },
   economy: { sql: ratio(CONCEDED, LEGAL, 6), grain: "deliveries", family: "bowling", lowerBetter: true, rate: true, desc: "runs conceded per over" },
   bowling_average: { sql: ratio(CONCEDED, WKTS), grain: "deliveries", family: "bowling", lowerBetter: true, rate: true, desc: "runs conceded per wicket" },
+  bowling_strike_rate: { sql: ratio(LEGAL, WKTS), grain: "deliveries", family: "bowling", lowerBetter: true, rate: true,
+                         desc: "a bowler's strike rate — balls bowled per wicket taken, not a batter's strike rate" },
+  // ── fielding, ball grain. The first fielder named, which for a catch or a stumping is the only one ──
+  catches: { sql: FIELDED("'caught', 'caught and bowled'"), grain: "deliveries", family: "fielding", desc: "catches taken, caught-and-bowled included" },
+  stumpings: { sql: FIELDED("'stumped'"), grain: "deliveries", family: "fielding", desc: "stumpings by a wicketkeeper" },
   // ── team, ball grain ──
+  // ponytail: a side's matches are the ones it batted in, so a game washed out before it batted is
+  // missing from its matches and tosses — 6 no-results in 19 seasons, at most one per team. Wins
+  // and titles cannot move: those games have no winner. The upgrade is counting each match from
+  // both sides, which the one template cannot do without doubling rows; `pnpm sql` states the gap.
   matches: { sql: PLAYED, grain: "deliveries", family: "team", desc: "matches played" },
-  win_pct: { sql: ratio(`${PLAYED} FILTER (winner = batting_team)`, PLAYED, 100), grain: "deliveries", family: "team", rate: true, desc: "percentage of matches won" },
+  wins: { sql: WON, grain: "deliveries", family: "team", desc: "matches won, super-over wins included" },
+  win_pct: { sql: ratio(WON, PLAYED, 100), grain: "deliveries", family: "team", rate: true, desc: "percentage of matches won" },
+  titles: { sql: `${PLAYED} FILTER (stage = 'Final' AND winner = batting_team)`, grain: "deliveries", family: "team",
+            desc: "IPL titles — finals won" },
+  tosses_won: { sql: `${PLAYED} FILTER (toss_winner = batting_team)`, grain: "deliveries", family: "team", asked: true, desc: "tosses won" },
+  // ── the toss and the award: about matches, standing on ball rows (see the ETL) ──
+  decided: { sql: `${PLAYED} FILTER (winner IS NOT NULL)`, grain: "deliveries", family: "toss", desc: "matches with a result",
+             why: "The toss bundle's denominator, shown beside the percentage so it can be read." },
+  toss_win_pct: { sql: ratio(`${PLAYED} FILTER (winner = toss_winner)`, `${PLAYED} FILTER (winner IS NOT NULL)`, 100),
+                  grain: "deliveries", family: "toss", rate: true, desc: "percentage of matches won by the side that won the toss" },
+  awards: { sql: PLAYED, grain: "deliveries", family: "award", needs: "player_of_match", desc: "player of the match awards" },
   // ── innings grain — the reason the third file exists ──
   hundreds: { sql: "count(*) FILTER (runs >= 100)", grain: "innings_player", family: "batting", desc: "innings of 100 or more", why: INNINGS_GRAIN },
-  fifties: { sql: "count(*) FILTER (runs >= 50)", grain: "innings_player", family: "batting", desc: "innings of 50 or more", why: INNINGS_GRAIN },
+  // A hundred is not also a fifty: the scorecard convention, and Kohli's 68 rather than 77.
+  fifties: { sql: "count(*) FILTER (runs >= 50 AND runs < 100)", grain: "innings_player", family: "batting", desc: "innings of 50 to 99", why: INNINGS_GRAIN },
   highest_score: { sql: "max(runs)", grain: "innings_player", family: "batting", rate: true, desc: "a batter's highest individual score in one innings", why: INNINGS_GRAIN },
+  // A retired-hurt nought is not a duck: the batter was not out.
+  ducks: { sql: "count(*) FILTER (runs = 0 AND dismissed AND dismissal_kind <> 'retired hurt')", grain: "innings_player", family: "batting", desc: "ducks — out for nought" },
+  maidens: { sql: "sum(maidens)", grain: "innings_player", family: "bowling", desc: "maiden overs bowled" },
+  // The scorecard's 4w and 5w columns: a five-for is not also a four-for.
+  four_fors: { sql: "count(*) FILTER (wickets = 4)", grain: "innings_player", family: "bowling", desc: "four-wicket hauls — exactly four in an innings" },
+  five_fors: { sql: "count(*) FILTER (wickets >= 5)", grain: "innings_player", family: "bowling", desc: "five-wicket hauls — five or more in an innings" },
   innings: { sql: "count(*) FILTER (runs IS NOT NULL)", grain: "innings_player", family: "batting", desc: "innings played",
              why: "No question ranks by it, but the lexer emits 'innings' as a qualifier noun " +
                   "(\"minimum 20 innings\"), so a qualifier on innings needs somewhere to land." },
@@ -178,9 +245,9 @@ export interface FilterUi {
    * The group that turns "two of these, added together" into "one row each". It is what the UI
    * offers instead of a `versus` mode, because decision 8 already deleted that field: "Kohli vs
    * Rohit" is two ids in one filter plus this group, and "Kohli vs Bumrah" is two filters and no
-   * group at all. The chip that pools says so, and offers the split.
+   * group at all. The chip that pools says so, and offers the split. Seasons split into `bySeason`.
    */
-  splitBy?: GroupBy;
+  splitBy?: GroupBy | "season";
 }
 
 const OVERS = Array.from({ length: 20 }, (_, i) => i + 1);
@@ -209,6 +276,10 @@ export const FILTER_UI = {
   phase: { options: ["powerplay", "middle", "death"] },
   over: { pair: true, options: OVERS },
   team: { many: true, data: true, splitBy: "team" },
+  opponent: { many: true, data: true },
+  venue: { many: true, data: true },
+  stage: { options: ["league", "playoffs", "final"] },
+  fielder: { many: true, data: true, splitBy: "fielder" },
   innings: { options: [1, 2] },
   result: { options: ["win", "loss"] },
 } as const satisfies Record<keyof Filters, FilterUi>;
@@ -239,6 +310,11 @@ export interface Query {
   metric: MetricId | null;
   /** null = the metric's natural direction. Only "worst economy" style questions set it. */
   dir?: "asc" | "desc" | null;
+  /**
+   * One row per season as well as per group: the rows a season chart draws, one line per group.
+   * With a top-N it is the top N of EACH season — "most runs each season" is the Orange Cap list.
+   */
+  bySeason?: boolean;
   /** The minimum qualifier: HAVING <metric> >= min. */
   having?: { metric: MetricId; min: number } | null;
   limit?: number | null;

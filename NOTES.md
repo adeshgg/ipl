@@ -585,6 +585,135 @@ happening.
 its name, including the 7.8MB wasm, so a repeat visit makes no request for it at all. The Parquet
 in `/data/` is not hashed and keeps Vercel's default of revalidating.
 
+## What first use found (2026-09-26)
+
+The build order said stop and use it. Using it produced eight reports, and three of them were one
+missing idea.
+
+**Season by season is its own field, not a group.** "Kohli vs Rohit strike rate over the seasons"
+needs one row per batter *per season*, and `groupBy` holds one key. So two batters on the season
+chart came back as one pooled line, splitting them jumped to a radar, and "over the seasons" came
+back as a career figure. `bySeason` on the query combines with any group; `season` left `GROUP_BY`,
+and an old `groupBy: "season"` link still opens. With a top-N it is the top N of *each* season — a
+`QUALIFY` window, since `LIMIT` cuts the whole answer — so "most runs each season" is the Orange Cap
+list. ponytail: "most runs in a single season" (Kohli's 973 *and* Warner's 848, both 2016) is a
+different question — the top N of all batter-seasons — and is not expressible yet. The lexer owns
+the cue ("over the seasons", "season by season", "each year"), and "over the last 3 seasons" still
+pools; `pnpm corpus` holds both.
+
+**The answer draws the other half of its question.** A stat line or a comparison has a season chart
+beneath it, and a season chart has the seasons summed beneath it: the same query with `bySeason`
+flipped, run by `app.tsx` beside the first, a few milliseconds each. Decision 11 is unchanged — the
+view is still the shape of the rows. The season chart takes up to three series (a line each for a
+rate, bars side by side for a total, colours by entity), and buttons above it pick the statistic,
+which is the query's metric, so the chips and the link follow.
+
+**A ranked list gets its defaults as chips — `settle` in `sql.ts`.** "Best bowler against Kohli" came
+back as every bowler in alphabetical order, and when ranked, Kohli's "toughest" bowler was one who
+had bowled him a single dot ball. Three rules, filled in once when a chip or the text box reshapes a
+question and never by the compiler, so each one is a chip that can be changed or removed:
+
+- A named player's opponents with no statistic are ranked by **that player's strike rate** — bowler
+  rows lowest first, since the best bowler against Kohli is the one he scored slowest off. This is a
+  batter's strike rate, not a bowler's balls-per-wicket, which is its own metric now
+  (`bowling_strike_rate`).
+- A rate needs a **floor**: 10 balls for a matchup, 60 (ten overs) for an open leaderboard, decided
+  with the owner. Without it the best overseas spinner against left-handers was an 8-ball spell.
+- A leaderboard is capped at ten rows; each season's, at its leader.
+
+In the text box, a floor or a direction on one named player now implies his opponents: "Kohli has
+worst strike rate against, min 20 balls" is one row per bowler, because a qualifier on one row ranks
+nothing. `pnpm corpus` fails any label that is missing a default `settle` would give it.
+
+**A table heading re-ranks, through the query.** Pressing a statistic sets the metric, and pressing
+it again turns the direction round; the chips follow. Sorting the ten rows on screen would still be
+the top ten by something else — a quietly wrong answer. A box finds a name in any table over twelve
+rows; it hides rows and leaves the ranks alone.
+
+**Smaller:** `balls_per_six` (asked for by name; outside the display bundle, via a new `asked`
+flag, so the stat line does not grow a column). A second player added from a chip splits rather
+than pools. An example fills the text box with its question. The name picker was a `<datalist>`,
+whose highlighted suggestion Chrome drew over the placeholder; it is an ARIA combobox now. A team
+innings shows its season and opponent, never a match id.
+
+**Two wrong numbers, found by cataloguing questions rather than by any report.** `fifties` counted
+every hundred as a fifty too (Kohli 77; it is 68). And a tie has no `winner` in Cricsheet — the
+super-over winner is `eliminator` — so 16 wins belonged to nobody in `win_pct`, `result` and every
+"defended" or "chased". The ETL coalesces them; its 18th assert holds washed-out matches at 9.
+
+**The page is one sheet.** The sheet names, the gutter numbers and the rule between the question and
+the answer are gone — they cut the page in half and said nothing to a reader — and so is the SQL,
+which nobody asking in English wants. The footer is one quiet line, because ODC-BY requires the
+attribution.
+
+**Feedback: a button, not a board.** Decided with the owner after weighing GitHub Discussions (public
+and votable, but the code repo is private and every voter needs a GitHub account) against analytics
+events (Vercel's are Pro-only). "Not what you asked? Tell us" posts the question, the link and an
+optional note to a Google Form the owner holds — no account, no server — once per question per
+browser. `FEEDBACK_FORM` in `app.tsx` holds the form's pre-filled link; empty, the button hides.
+The form must be published to "anyone with the link" — a draft form answers 401 and drops every
+response without the browser being able to tell. The
+form's endpoint is public, so junk can reach the owner's sheet but no one else sees it; the upgrade
+is a Turnstile token behind one serverless function.
+
+**Measured, and it bears on decision 17:** `pnpm eval` after `pnpm smoke` was refused wholesale — the
+same 403 proxy guard as step 4, from one sequential run a few minutes after three ordinary calls.
+The corpus and SQL checks cover every rule above offline; the eval of the new descriptions is still
+owed.
+
+**Not built, and discussed instead** (from a catalogue of ~40 common questions): a `stage` filter,
+`venue` and `opponent` filters, a player-innings group, innings-grain bowling counts, fielding, and
+the match-level questions. All of them were then asked for — see *What the second pass added*.
+
+## What the second pass added (2026-09-27)
+
+Asked for directly, from the catalogue above. Every item landed without a fourth grain.
+
+**Three filters on columns every row already had.** `stage` (league, playoffs, final — Cricsheet
+names no stage for a league game and six for a knockout), `venue` (the 36 grounds, and what people
+call them: "the Chinnaswamy", "Chepauk", "Kotla"; a city only where it has one ground and names no
+franchise), and `opponent`, the other half of `team`. A franchise after "against", "vs" or
+"facing" is the opponent; any other is the subject's side. The lexer owns all three.
+
+**The head-to-head is answered.** "CSK vs MI head to head" was the one declined question for two
+build steps. It is `team: [CSK]`, `opponent: [MI]`: CSK's record in those matches. `pnpm sql`
+holds it to the match table — 41 played, 20 won. Nothing in the corpus declines now; decision 15
+still covers a question the classifier cannot fill at all.
+
+**One row per player's innings** (`player_innings`) lists single scores and single spells:
+Gayle's 175 first, and Joseph's 6/12 above Tanvir's 6/14, because `wickets` breaks ties on fewer
+runs conceded (`then` on the metric). `highest_score` could only give each batter his best once.
+"Figures" is the lexer's: it always means wickets in one spell.
+
+**Innings-grain counts:** maidens, four-fors (exactly four, the scorecard's 4w), five-fors, ducks
+(a retired-hurt nought is not one). The innings grain knows only the player's own side, so a
+bowler's team there is `team`, and "hundreds against pace" declines — it never saw the bowlers.
+
+**Fielding** is a third side a named player can be on: `fielder` filter and group, `catches` and
+`stumpings`. A caught-and-bowled named no fielder, so the ETL writes the bowler in — 410 catches
+were nobody's. Catches by fielder add up to every catch; `pnpm sql` checks it.
+
+**Titles, wins, tosses and the award stand on ball rows.** The ETL copies the toss and the player
+of the match onto every ball, as it did `winner`, rather than wiring the match table into the
+compiler. `titles` (CSK 5, MI 5), `wins`, `tosses_won`, `toss_win_pct` grouped by `toss_decision`
+(fielding first after winning the toss has won 54% of decided matches), and `awards` one row per
+player of the match (de Villiers 25). An award is only counted per award winner (`needs` on the
+metric), so "Kohli's awards" declines rather than counting matches Kohli batted in.
+
+**Found by the cross-checks, and left with a ponytail:** a side's matches are the ones it batted
+in, so 6 washed-out games where a side never batted are missing from its matches and tosses — at
+most one per team; wins and titles cannot move. `pnpm sql` asserts the 6.
+
+**The empty state starts from ten questions**, one per thing the app can now do — a rivalry, two
+lines by season, a matchup, the records, each season's leader, the toss, a ground, balls per six,
+balls per wicket — built through `settle`, so each is the object its own words would give.
+
+**Measured:** `pnpm eval` 78/89 exact, 7 more one click away, 99.2% right above the bar, every new
+filter 100%. Three misses on the new questions were fixed deterministically afterwards and checked
+by replaying the model's recorded answers (an individual innings' `highest_score` is its `runs`;
+the toss group's one statistic; "figures"); one description was sharpened (an overseas spinner is
+not an overseas batter), which only the next live run can measure.
+
 ## Build order
 
 The two unknowns that gated everything are closed, and all six steps are done. **Stop here and use
@@ -633,7 +762,7 @@ Stop after 6 and use it before deciding anything else.
 | `src/smoke.ts` | `pnpm smoke` — drives the built app in headless Chrome: a check per view, against Node |
 | `src/db.ts` | duckdb-wasm and the three Parquet files, booted once |
 | `src/ui.css`, `index.html` | the clothes. Motion is in `app.tsx`; decision 19 is step 6 |
-| `src/etl.ts` | the ETL. Its 17 reconciliation asserts are its whole test suite |
+| `src/etl.ts` | the ETL. Its 21 reconciliation asserts are its whole test suite |
 | `src/lexer.ts` | the deterministic extractor. Its gazetteer is the data; its check is the lexer half of `pnpm corpus` |
 | `src/classify.ts` | free text -> the query object: lexer, one classifier.dev call, plain code. Step 4 |
 | `src/eval.ts` | `pnpm eval` — the 61 through `classify()`, scored on the object, with calibration |

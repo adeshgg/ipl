@@ -8,12 +8,17 @@ the three Parquet files exist and reconcile, the query object in `src/query.ts` 
 the re-labelled corpus, the chips answer questions with no model, the text box fills the same
 object through `src/classify.ts`, the answer is one of four views, and decision 19's motion,
 first-load, keyboard, empty-state and offer-chip work is in. *What steps 5 and 6 built* in NOTES.md
-has the detail. **Next: stop and use it** — NOTES.md's build order says so.
+has the detail. **First use (2026-09-26)** reported eight things; *What first use found* in NOTES.md
+says what changed — chiefly `bySeason`, `settle`, and the page as one sheet. *What the second pass
+added* covers stage, venue, opponent, single innings, fielding and the match-level questions, all
+still on three grains.
 
 **The four views are four `if`s** in `Answer` in `src/views.tsx` (decision 11): one row is a stat
-line, rows keyed by `season` are a chart (bars for a total, a line for a `rate` metric), two or
-three rows with no top-N are a comparison (radar plus the numbers side by side), anything else is
-the ranked table. They branch on the rows and the query that produced them, never on the
+line, rows keyed by season (`bySeason`) are a chart with a series per group, up to three (bars for a
+total, a line for a `rate` metric), two or three rows with no top-N are a comparison (radar plus
+the numbers side by side), anything else is the ranked table. Beneath a stat line or a comparison
+the app also draws its seasons, and beneath a season chart the seasons summed — the same query with
+one key more or fewer, run by `app.tsx`. They branch on the rows and the query that produced them, never on the
 classifier; don't add a view field to the query object. Nothing is measured in JS: bars are CSS
 scales in a grid and the two SVGs use a fixed viewBox, because an SVG drawn at a measured width
 once put bars over the wrong seasons. Series colours follow the entity, never its rank, and stop
@@ -24,6 +29,12 @@ ever calls `set()`, the same door a chip uses. Keep it deletable. Its check is `
 calls classifier.dev for real, so it is a measurement and not a gate. Run it one request at a
 time: parallel bursts tripped a 403 proxy guard. Read *What step 4 found* in NOTES.md before
 changing its descriptions or its 0.90 threshold.
+
+**Ranked lists get their defaults as chips.** `settle` in `src/sql.ts` fills what a ranked list of
+players cannot do without — a floor on a rate (10 balls for a matchup, 60 for an open board), a
+top-N, and for a named player's opponents the player's strike rate — and both the text box and the
+chips call it when they reshape a question. The compiler never does, so every default is visible
+and removable. `pnpm corpus` fails a label that is missing one.
 
 **When you touch the SQL.** `src/sql.ts` assembles it and holds no cricket; every expression lives
 on its metric in `query.ts`. Two traps have `pnpm sql` asserts on the generated text because no
@@ -114,10 +125,10 @@ new harness, rebuilt against the new object in step 4.
 
 ```bash
 pnpm install
-pnpm etl          # JSON + CSV -> public/data/*.parquet. Its 17 asserts are the whole test suite
-pnpm corpus       # the 63 cases: valid, every field demanded or justified, and the lexer reads each as labelled
-pnpm sql          # the same 63, compiled to SQL and run against the Parquet
-pnpm eval         # the 63 through the classifier, for real: accuracy and calibration (needs network)
+pnpm etl          # JSON + CSV -> public/data/*.parquet. Its 21 asserts are the whole test suite
+pnpm corpus       # the 89 cases: valid, every field demanded or justified, and the lexer reads each as labelled
+pnpm sql          # the same 89, compiled to SQL and run against the Parquet
+pnpm eval         # the 89 through the classifier, for real: accuracy and calibration (needs network)
 pnpm smoke        # the built app in headless Chrome: a check per view, typed or clicked, same number as Node
 pnpm bench        # the same wasm the browser runs, timed, in Node
 pnpm dev          # the app, at /. /spike.html is still step 1's measurement page

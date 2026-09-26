@@ -4,18 +4,22 @@
  * disagree with the rows. Four `if`s, in `Answer`:
  *
  *   one row                           a stat line, and where a batter's runs came from
- *   rows keyed by season              a season chart: bars for a total, a line for a rate
+ *   rows keyed by season              a season chart: bars for a total, a line for a rate, one per group
  *   two or three rows, no top-N       a comparison: a radar, and the numbers side by side
  *   anything else                     the ranked table, its ranked column drawn as bars
+ *
+ * Beside the answer, the other half of the same question when it adds something: a stat line or a
+ * comparison draws its seasons underneath, and a season chart sums its seasons underneath. Same
+ * filters, one key more or one fewer — `app.tsx` runs both, and nothing here asks for anything.
  *
  * Nothing is measured in JS. A bar is a `scale` of a box the browser already laid out, and the two
  * SVGs draw in a fixed viewBox that CSS sizes — an SVG drawn at a measured width once left its bars
  * standing over the wrong seasons.
  */
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { METRICS, naturalDir, type MetricId, type Query } from "./query";
-import { bundleOf } from "./sql";
+import { bundleOf, roleOf } from "./sql";
 import type { Cell, Row } from "./db";
 
 export const show = (v: string | number | boolean) => (typeof v === "boolean" ? (v ? "yes" : "no") : String(v));
@@ -33,45 +37,72 @@ const SERIES = 3;
 
 /**
  * What the columns of one row are. The statistics are the bundle `sql.ts` selected; everything
- * else is what a row is about. A person id says nothing once `name` is beside it.
+ * else is what a row is about. A person id or a match id says nothing once `name` is beside it, so
+ * it is never shown — a season and an opponent still say something, so they are.
  */
 const columnsOf = (rows: Row[], q: Query) => {
   const all = Object.keys(rows[0]!);
   const stats = bundleOf(q).filter((m) => all.includes(m));
   const keys = all.filter((c) => !stats.includes(c as MetricId) && c !== "name");
-  const idOnly = keys.length === 1 && all.includes("name");
-  return { keys, stats, shown: idOnly ? ["name", ...stats] : all };
+  const named = all.includes("name");
+  const ids = named ? keys.filter((k) => k !== "season" && k !== "opponent") : [];
+  const shown = named ? ["name", ...keys.filter((k) => !ids.includes(k)), ...stats] : all;
+  return { keys, ids, stats, shown };
 };
 /** The metric asked for leads; with none asked for, the first of the bundle does. */
 const leadOf = (stats: MetricId[], q: Query) => (q.metric && stats.includes(q.metric) ? q.metric : stats[0]!);
 const titleOf = (r: Row, keys: string[]) => show(r.name ?? keys.map((k) => show(r[k] ?? "—")).join(" · "));
+/** What tells one series from another: the group's id, else its key. Season is the x-axis, never a series. */
+const seriesKeyOf = (keys: string[], ids: string[]) => ids[0] ?? keys.find((k) => k !== "season");
 
-export function Answer({ rows, q, means }: { rows: Row[]; q: Query; means: string }) {
+/** What the answer can change about the question. Both go through the chips' own door. */
+export interface Acts { metric(m: MetricId): void; sort(m: MetricId): void }
+
+export function Answer({ rows, q, means, trend, total, act }: {
+  rows: Row[]; q: Query; means: string; trend?: Row[]; total?: Row[]; act: Acts;
+}) {
   if (!rows.length) return <p className="empty">No rows — every delivery was filtered out.</p>;
+  const { keys, ids } = columnsOf(rows, q);
+  const sk = seriesKeyOf(keys, ids);
+  const lines = sk ? new Set(rows.map((r) => r[sk])).size : 1;
   const view =
     rows.length === 1 ? "stat"
-    : q.groupBy === "season" ? "season"
-    : rows.length <= SERIES && q.limit == null && q.groupBy !== "team_innings" ? "compare"
+    : q.bySeason ? (lines <= SERIES ? "season" : "table")
+    : rows.length <= SERIES && q.limit == null && q.groupBy !== "team_innings" && q.groupBy !== "player_innings" ? "compare"
     : "table";
+  // Seasons are worth drawing beside one row or a comparison only when there are two of them.
+  const seasons = trend && new Set(trend.map((r) => r.season)).size > 1 ? trend : null;
+  const pooled: Query = { ...q, bySeason: false };
   return (
     // Keyed by view, so a new kind of answer remounts and plays its entrance (ui.css) once.
     <div key={view} className="answer" data-view={view}>
       <p className="count">{rows.length} {rows.length === 1 ? "row" : "rows"} · {means}</p>
       {view === "stat" ? <StatLine row={rows[0]!} q={q} />
-        : view === "season" ? <SeasonChart rows={rows} q={q} />
+        : view === "season" ? <SeasonChart rows={rows} q={q} act={act} />
         : view === "compare" ? <Compare rows={rows} q={q} />
-        : <Ranked rows={rows} q={q} />}
+        : <Ranked rows={rows} q={q} act={act} />}
+      {(view === "stat" || view === "compare") && seasons && (
+        <SeasonChart rows={seasons} q={{ ...q, bySeason: true }} act={act} />
+      )}
+      {view === "season" && total?.length === 1 && <StatLine row={total[0]!} q={pooled} heading="every season together" />}
+      {view === "season" && total && total.length > 1 && total.length <= SERIES && (
+        <section className="together" aria-label="every season together">
+          <h3>every season together</h3>
+          <Compare rows={total} q={pooled} />
+        </section>
+      )}
     </div>
   );
 }
 
 // ── one row ───────────────────────────────────────────────────────────────────────────────────
-function StatLine({ row, q }: { row: Row; q: Query }) {
-  const { keys, stats } = columnsOf([row], q);
+function StatLine({ row, q, heading }: { row: Row; q: Query; heading?: string }) {
+  const { keys, ids, stats } = columnsOf([row], q);
   const lead = leadOf(stats, q);
+  const about = keys.filter((k) => !ids.includes(k));
   return (
-    <section className="stat" aria-label="the answer">
-      {(row.name != null || keys.length > 0) && <h2>{titleOf(row, keys)}</h2>}
+    <section className="stat" aria-label={heading ?? "the answer"}>
+      {heading ? <h3>{heading}</h3> : (row.name != null || about.length > 0) && <h2>{titleOf(row, about)}</h2>}
       <dl>
         {[lead, ...stats.filter((c) => c !== lead)].map((c) => (
           <div key={c} className={c === lead ? "lead" : ""}>
@@ -126,61 +157,105 @@ const niceStep = (span: number, ticks = 4) => {
 };
 
 /**
- * One series, so no legend — the caption names it. Plain HTML in a grid: one column per season,
- * and a season with no row is a gap, not a zero. A total is bars from zero, which grow in and morph
- * between answers with a CSS transition. A rate is a line, because a rate does not stack: its axis
- * hugs the values, and the line is an SVG stretched over the same grid (`preserveAspectRatio`
- * none), so column i's centre is x = i + ½ in both and the dots, which are HTML, stay round.
+ * Up to three series — one per group, in the order the question named them — over one column per
+ * season. Plain HTML in a grid, and a season with no row is a gap, not a zero. A total is bars from
+ * zero, side by side when there is more than one series, which grow in and morph between answers
+ * with a CSS transition. A rate is a line, because a rate does not stack: its axis hugs the values,
+ * and the lines are an SVG stretched over the same grid (`preserveAspectRatio` none), so column i's
+ * centre is x = i + ½ in both and the dots, which are HTML, stay round.
+ *
+ * The buttons above it pick the statistic drawn, which is the query's metric — so the chips, the
+ * link and the stat line all follow.
  */
-function SeasonChart({ rows, q }: { rows: Row[]; q: Query }) {
-  const { stats } = columnsOf(rows, q);
+function SeasonChart({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
+  const { keys, ids, stats } = columnsOf(rows, q);
   const column = leadOf(stats, q);
   const rate = "rate" in METRICS[column];
+  const sk = seriesKeyOf(keys, ids);
+  const firsts = sk ? [...new Map(rows.map((r) => [r[sk], r])).values()] : [rows[0]!];
+  const series = (sk ? inNamedOrder(firsts, sk, q) : firsts)
+    .map((r) => ({ id: sk ? r[sk]! : null, name: titleOf(r, sk ? [sk] : []) }));
+  const many = series.length > 1;
 
-  const bySeason = new Map(rows.map((r) => [Number(r.season), r[column]]));
-  const years = [...bySeason.keys()];
+  const cells = new Map(rows.map((r) => [`${sk ? String(r[sk]) : ""}|${Number(r.season)}`, r[column]]));
+  const value = (id: Cell, s: number) => { const v = cells.get(`${id ?? ""}|${s}`); return typeof v === "number" ? v : null; };
+  const years = rows.map((r) => Number(r.season));
   const first = Math.min(...years), last = Math.max(...years);
   const seasons = Array.from({ length: last - first + 1 }, (_, i) => first + i);
-  const value = (s: number) => { const v = bySeason.get(s); return typeof v === "number" ? v : null; };
-  const present = seasons.map(value).filter((v): v is number => v !== null);
+  const present = series.flatMap((x) => seasons.map((s) => value(x.id, s))).filter((v): v is number => v !== null);
   const peak = Math.max(0, ...present), low = Math.min(...present);
   const step = niceStep(rate ? peak - low : peak);
   const floor = rate ? Math.max(0, Math.floor(low / step) * step) : 0;
   const top = Math.max(floor + step, Math.ceil(peak / step) * step);
   const at = (v: number) => (v - floor) / (top - floor);
   const pct = (v: number) => `${at(v) * 100}%`;
-  const best = seasons.find((s) => value(s) === peak);
+  const best = seasons.find((s) => value(series[0]!.id, s) === peak);
 
-  // A gap in the seasons lifts the pen, so the line never draws through a season with no row.
-  const line = seasons.map((s, i) => {
-    const v = value(s);
+  // A gap in the seasons lifts the pen, so a line never draws through a season with no row.
+  const line = (id: Cell) => seasons.map((s, i) => {
+    const v = value(id, s);
     if (v === null) return "";
-    return `${value(s - 1) === null || i === 0 ? "M" : "L"}${i + 0.5} ${(100 - at(v) * 100).toFixed(2)}`;
+    return `${i === 0 || value(id, s - 1) === null ? "M" : "L"}${i + 0.5} ${(100 - at(v) * 100).toFixed(2)}`;
   }).join("");
+  // One series takes the accent; several take their fixed series colours (ui.css).
+  const tint = (i: number) => (many ? { "data-s": i } : {});
 
   return (
-    <figure className={`chart ${rate ? "is-line" : "is-bars"}`}>
-      <figcaption>{words(column)}, season by season</figcaption>
+    <figure className={`chart ${rate ? "is-line" : "is-bars"}${many ? " is-many" : ""}`}>
+      <figcaption>
+        <span>{words(column)}, season by season</span>
+        {many && (
+          <span className="key">
+            {series.map((x, i) => <span key={String(x.id)} data-s={i}><i className="swatch" />{x.name}</span>)}
+          </span>
+        )}
+      </figcaption>
+      {act && stats.length > 1 && (
+        <div className="picker" role="group" aria-label="the statistic drawn">
+          {stats.map((m) => <button key={m} aria-pressed={m === column} onClick={() => act.metric(m)}>{words(m)}</button>)}
+        </div>
+      )}
       <div className="plot" role="img"
-           aria-label={`${words(column)} by season, ${first} to ${last}. Highest ${best}: ${figure.format(peak)}.`}>
+           aria-label={`${words(column)} by season, ${first} to ${last}` +
+                       (many ? `, for ${series.map((x) => x.name).join(" and ")}.` : `. Highest ${best}: ${figure.format(peak)}.`)}>
         {Array.from({ length: Math.round((top - floor) / step) + 1 }, (_, i) => floor + i * step).map((t) => (
           <span key={t} className="tick" style={{ bottom: pct(t) }}>{figure.format(t)}</span>
         ))}
         {rate && (
           <svg className="line" viewBox={`0 0 ${seasons.length} 100`} preserveAspectRatio="none" aria-hidden>
             {/* Keyed by what it draws, so a new answer wipes its line in again instead of jumping. */}
-            <path key={line} d={line} vectorEffect="non-scaling-stroke" />
+            {series.map((x, i) => <path key={`${i}${line(x.id)}`} d={line(x.id)} vectorEffect="non-scaling-stroke" {...tint(i)} />)}
           </svg>
         )}
         <ol className="bars">
           {seasons.map((s) => {
-            const v = value(s);
+            const v = value(series[0]!.id, s);
             return (
-              <li key={s} data-season={s} data-value={v ?? ""} className={s === best || s === last ? "said" : ""}>
-                {v !== null && (rate
-                  ? <i className="dot" style={{ bottom: pct(v) }} />
-                  : <i className="bar" style={{ "--k": at(v) } as CSSProperties} />)}
-                <b className="value" style={{ bottom: pct(v ?? floor) }}>{v === null ? "—" : figure.format(v)}</b>
+              <li key={s} data-season={s} data-value={many ? undefined : v ?? ""}
+                  className={!many && (s === best || s === last) ? "said" : ""}>
+                {rate
+                  ? series.map((x, i) => {
+                      const y = value(x.id, s);
+                      return y !== null && <i key={i} className="dot" style={{ bottom: pct(y) }} {...tint(i)} />;
+                    })
+                  : (
+                    <span className="group" style={{ "--n": series.length } as CSSProperties}>
+                      {series.map((x, i) => {
+                        const y = value(x.id, s);
+                        return <i key={i} className="bar" style={{ "--k": y === null ? 0 : at(y) } as CSSProperties} {...tint(i)} />;
+                      })}
+                    </span>
+                  )}
+                {many ? (
+                  <span className="values">
+                    {series.map((x, i) => {
+                      const y = value(x.id, s);
+                      return <b key={i} data-s={i}>{y === null ? "—" : figure.format(y)}</b>;
+                    })}
+                  </span>
+                ) : (
+                  <b className="value" style={{ bottom: pct(v ?? floor) }}>{v === null ? "—" : figure.format(v)}</b>
+                )}
                 <span className="year">{`'${String(s).slice(2)}`}</span>
               </li>
             );
@@ -204,11 +279,12 @@ function SeasonChart({ rows, q }: { rows: Row[]; q: Query }) {
  * series anywhere lifts it everywhere (ui.css).
  */
 function Compare({ rows: ranked, q }: { rows: Row[]; q: Query }) {
-  const { keys, stats } = columnsOf(ranked, q);
-  const rows = inNamedOrder(ranked, keys[0]!, q);
+  const { keys, ids, stats } = columnsOf(ranked, q);
+  const key = ids[0] ?? keys[0]!;
+  const rows = inNamedOrder(ranked, key, q);
   const lead = leadOf(stats, q);
   const order = [lead, ...stats.filter((m) => m !== lead)];
-  const names = rows.map((r) => titleOf(r, keys));
+  const names = rows.map((r) => titleOf(r, [key]));
   const peak = (m: MetricId) => Math.max(...rows.map((r) => numeric(r[m])));
   return (
     <div className="compare">
@@ -307,53 +383,94 @@ function Radar({ rows, stats, names, peak }: {
 }
 
 // ── anything else ─────────────────────────────────────────────────────────────────────────────
+/** Below this a table is short enough to read; past it, a box finds a name in it. */
+const FINDABLE = 12;
+
 /**
  * Leaderboards and long splits. A rank only when something is ranked, and then the ranked column
  * carries a bar from zero against the leader, so the gap between first and tenth reads without
  * doing arithmetic. For economy the leader has the shortest bar — it is a length, not a score.
+ *
+ * A statistic's heading re-ranks by it, and pressing it again turns the order round. That is the
+ * query's metric and direction, not a sort of the rows on screen: a top ten sorted in place would
+ * still be the top ten by something else, which is exactly the subtly wrong answer this app exists
+ * to avoid. The box only hides rows; ranks are the ranks of the whole answer.
  */
-function Ranked({ rows, q }: { rows: Row[]; q: Query }) {
-  const { keys, shown: all } = columnsOf(rows, q);
+function Ranked({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
+  const [find, setFind] = useState("");
+  const { keys, shown: all, stats } = columnsOf(rows, q);
   const ranked = q.metric && all.includes(q.metric) ? q.metric : null;
   // What it is ranked by sits beside who is ranked, so a phone never scrolls to find it.
   const who = all.filter((c) => keys.includes(c) || c === "name");
   const shown = ranked ? [...who, ranked, ...all.filter((c) => !who.includes(c) && c !== ranked)] : all;
-  // Level on the metric is level in rank — 1, 2, 2, 4 — so a tie never reads as an order.
-  const rank = (i: number) => rows.findIndex((r) => r[ranked!] === rows[i]![ranked!]) + 1;
-  const head = (c: string) => (c === "name" ? words(q.groupBy === "team_innings" ? "team" : q.groupBy ?? c) : words(c));
+  // Level on the metric — and on its tie-break, so 6/12 and 6/14 are not level — is level in rank:
+  // 1, 2, 2, 4. Season by season, each season ranks alone.
+  const then = ranked && (METRICS[ranked as MetricId] as { then?: string }).then;
+  const level = (a: Row, b: Row) =>
+    (!q.bySeason || a.season === b.season) && a[ranked!] === b[ranked!] && (!then || a[then] === b[then]);
+  const rank = (i: number) => {
+    const from = q.bySeason ? rows.findIndex((r) => r.season === rows[i]!.season) : 0;
+    return rows.findIndex((r, j) => j >= from && level(r, rows[i]!)) - from + 1;
+  };
+  // Who a row is, in the words a person uses: an innings list names its batter or bowler.
+  const who0 = q.groupBy === "team_innings" ? "team"
+    : q.groupBy === "player_innings" ? (roleOf(q) === "bowling" ? "bowler" : "batter")
+    : q.groupBy === "player_of_match" ? "player" : q.groupBy;
+  // A team's column is whichever side the question was about; to a reader it is just the team.
+  const head = (c: string) => words(c === "name" ? who0 ?? c : c === "batting_team" || c === "bowling_team" ? "team" : c);
   const num = (c: string) => typeof rows[0]![c] === "number" && !keys.includes(c);
   const peak = ranked ? Math.max(...rows.map((r) => numeric(r[ranked]))) : 0;
   const cls = (c: string) => `${num(c) ? "num" : ""}${c === ranked ? " sorted" : ""}`;
+  const dir = ranked && (q.dir ?? naturalDir(ranked as MetricId));
+  // Each season's single leader is first by definition, and a column of ones says nothing.
+  const ranks = ranked && !(q.bySeason && q.limit === 1);
+  const needle = find.trim().toLowerCase();
+  const visible = rows.map((r, i) => ({ r, i }))
+    .filter(({ r }) => !needle || who.some((c) => String(r[c] ?? "").toLowerCase().includes(needle)));
   return (
-    <div className="scroll">
-      <table>
-        <thead>
-          <tr>
-            {ranked && <th className="num rank">#</th>}
-            {shown.map((c) => (
-              <th key={c} className={cls(c)}
-                  aria-sort={c === ranked ? ((q.dir ?? naturalDir(ranked as MetricId)) === "asc" ? "ascending" : "descending") : undefined}>
-                {head(c)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i}>
-              {ranked && <td className="num rank">{rank(i)}</td>}
+    <>
+      {rows.length > FINDABLE && (
+        <label className="find">
+          <input type="search" value={find} onChange={(e) => setFind(e.target.value)} autoComplete="off"
+                 placeholder={`find a ${head(who[0] ?? "row")}`} aria-label={`find a ${head(who[0] ?? "row")} in the table`} />
+          {needle && <span>{visible.length} of {rows.length}</span>}
+        </label>
+      )}
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              {ranks && <th className="num rank">#</th>}
               {shown.map((c) => (
-                <td key={c} className={cls(c)}>
-                  {c === ranked && peak > 0 && (
-                    <span className="meter" aria-hidden><i style={{ "--k": numeric(r[c]) / peak } as CSSProperties} /></span>
-                  )}
-                  {cell(r[c]!, keys.includes(c))}
-                </td>
+                <th key={c} className={cls(c)}
+                    aria-sort={c === ranked ? (dir === "asc" ? "ascending" : "descending") : undefined}>
+                  {act && stats.includes(c as MetricId) ? (
+                    <button className="sort" onClick={() => act.sort(c as MetricId)}
+                            title={c === ranked ? "turn the order round" : `rank by ${words(c)}`}>
+                      {head(c)}
+                    </button>
+                  ) : head(c)}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {visible.map(({ r, i }) => (
+              <tr key={i}>
+                {ranks && <td className="num rank">{rank(i)}</td>}
+                {shown.map((c) => (
+                  <td key={c} className={cls(c)}>
+                    {c === ranked && peak > 0 && (
+                      <span className="meter" aria-hidden><i style={{ "--k": numeric(r[c]) / peak } as CSSProperties} /></span>
+                    )}
+                    {cell(r[c]!, keys.includes(c))}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
