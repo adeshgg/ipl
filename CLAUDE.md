@@ -18,13 +18,13 @@ line (a side's record leads with a pie), rows keyed by season (`bySeason`) are a
 per group (bars for a total, a line for a `rate` metric), two or three rows (or however many
 players the chips named) with no top-N are a comparison (radar plus the numbers side by side),
 anything else is the ranked table, drawn as horizontal bars above it when it is 30 rows or fewer.
-Past three series the chart and the radar become a panel each on one scale (small multiples). Beneath a stat line or a comparison
+Past five series the chart and the radar become a panel each on one scale (small multiples). Beneath a stat line or a comparison
 the app also draws its seasons, and beneath a season chart the seasons summed — the same query with
 one key more or fewer, run by `app.tsx`. They branch on the rows and the query that produced them, never on the
 classifier; don't add a view field to the query object. Nothing is measured in JS: bars are CSS
 scales in a grid and the two SVGs use a fixed viewBox, because an SVG drawn at a measured width
 once put bars over the wrong seasons. Series colours follow the entity, never its rank, and stop
-at three (validated for colour-blind separation); a fourth series is a fourth panel, never a fourth colour.
+at five (validated all-pairs for colour-blind separation); a sixth series is a sixth panel, never a sixth colour.
 
 **The text box stays out of the way.** `src/classify.ts` is imported once by `app.tsx` and only
 ever calls `set()`, the same door a chip uses. Keep it deletable. Its check is `pnpm eval`, which

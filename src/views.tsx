@@ -8,7 +8,7 @@
  *   two or three rows, or named ones  a comparison: a radar, and the numbers side by side
  *   anything else                     the ranked table, its ranked column drawn as bars above it
  *
- * Past three series there is a panel each on one scale rather than a fourth colour, so any number
+ * Past five series there is a panel each on one scale rather than a sixth colour, so any number
  * of named players still gets its lines and its radar.
  *
  * Beside the answer, the other half of the same question when it adds something: a stat line or a
@@ -36,11 +36,11 @@ const numeric = (v: Cell | undefined) => (typeof v === "number" ? v : 0);
 const EASE = [0.23, 1, 0.32, 1] as const;
 
 /**
- * An overlaid chart past three series cannot keep them apart for a colour-blind reader, so past
- * three each series gets a panel of its own on one shared scale (small multiples), up to a panel
- * per franchise. Past that it is a list, and a list is the table.
+ * Five colours are all the palette has that a colour-blind reader can still tell apart, every pair
+ * against every other (ui.css). Past five each series gets a panel of its own on one shared scale
+ * (small multiples), up to a panel per franchise. Past that it is a list, and a list is the table.
  */
-const SERIES = 3;
+const SERIES = 5;
 const PANELS = 16;
 /** A ranked list short enough to draw as bars without the chart becoming the table again. */
 const DRAWN = 30;
@@ -58,7 +58,7 @@ const namedIn = (q: Query) => {
  */
 export const comparable = (rows: Row[], q: Query) =>
   q.limit == null && q.groupBy !== "team_innings" && q.groupBy !== "player_innings" &&
-  (rows.length <= SERIES || (namedIn(q) > 0 && rows.length <= PANELS));
+  (rows.length <= 3 || (namedIn(q) > 0 && rows.length <= PANELS));
 
 /**
  * What the columns of one row are. The statistics are the bundle `sql.ts` selected; everything
@@ -250,9 +250,9 @@ const niceStep = (span: number, ticks = 4) => {
  * lines are an SVG stretched over the same grid (`preserveAspectRatio` none), so column i's centre
  * is x = i + ½ in both and the dots, which are HTML, stay round.
  *
- * Up to three series share one plot, a colour each. Past three, each gets a panel of its own in the
+ * Up to five series share one plot, a colour each. Past five, each gets a panel of its own in the
  * accent, on the same axis so the panels compare by height, and a rate's panel keeps everyone else
- * as faint lines behind it: who it is, and where it stands, without a fourth colour.
+ * as faint lines behind it: who it is, and where it stands, without a sixth colour.
  *
  * The buttons above it pick the statistic drawn, which is the query's metric — so the chips, the
  * link and the stat line all follow.
@@ -390,7 +390,7 @@ function SeasonChart({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
  * a bar per cell against the larger of the row. The table's header is the legend, and hovering a
  * series anywhere lifts it everywhere (ui.css).
  *
- * Past three, a radar each, every spoke on the same scale, and the table grows a column per player
+ * Past five, a radar each, every spoke on the same scale, and the table grows a column per player
  * with no colour to match. Below three statistics there is no shape to draw, so the statistic that
  * leads is drawn as bars instead.
  */
@@ -582,8 +582,12 @@ function Ranked({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
   const drawn = ranked && rows.length > 1 && rows.length <= DRAWN;
   const barLabel = (r: Row) => {
     const main = r.name != null ? show(r.name) : who.filter((c) => c !== "season" && c !== "opponent").map((c) => show(r[c] ?? "–")).join(" · ");
-    const more = [r.opponent != null && `v ${show(r.opponent)}`, !q.bySeason && r.season != null && show(r.season)].filter(Boolean).join(" · ");
-    return <>{q.bySeason && <span className="yr">{show(r.season!)}</span>}{main}{more && <small>{more}</small>}</>;
+    // A long opponent gives way before the season does: "v Royal Challengers Ben… · 2015".
+    const opp = r.opponent != null && `v ${show(r.opponent)}`;
+    const when = !q.bySeason && r.season != null && show(r.season);
+    return <>{q.bySeason && <span className="yr">{show(r.season!)}</span>}{main}{(opp || when) && (
+      <small>{opp && <span className="opp" title={opp}>{opp}</span>}{when && <span className="when">{opp && "· "}{when}</span>}</small>
+    )}</>;
   };
   const needle = find.trim().toLowerCase();
   const visible = rows.map((r, i) => ({ r, i }))
