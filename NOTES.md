@@ -126,8 +126,9 @@ origin** — preflight and the real POST both return `access-control-allow-origi
 limits (3,000/min, 20,000/day) are counted per client IP, so every visitor gets their own budget.
 The browser calls it directly. There is no server at all. **Caveat measured in step 4:** the
 free tier refuses "anonymous proxy traffic" (403, `proxy_requires_payment`), and it applied that
-to a Reliance Jio mobile address — carrier-grade NAT, i.e. many real users behind one IP — after a
-burst of parallel requests. See *What step 4 found*.
+to a Reliance Jio mobile address — carrier-grade NAT, i.e. many real users behind one IP. It
+refuses that shared IPv4 address on every request, not after a burst; IPv6 from the same phone goes
+through. See *What the eval found*.
 
 **18. This repo, not a new one.** The corpus and the eval harness are the two assets that are
 expensive to rebuild. `src/lexer.ts` is a working drop-in. `contract.ts`, `questions.ts`,
@@ -376,10 +377,12 @@ sharper descriptions, since the model read "highest team total" as the batter's 
 **The free tier has a proxy guard.** A burst of four parallel requests from a Jio mobile address
 was refused wholesale for several minutes: 403, "Anonymous proxy traffic requires a funded API
 key", well under the published rate limit. `pnpm eval` is sequential now and has not tripped it
-since. In the app a refused call is not fatal — the lexer's half still fills the object and a line
-says the model was unreachable — but CGNAT is how a large share of Indian mobile users reach the
-internet. **Unmeasured, and the one thing that could reopen decision 17:** whether ordinary
-one-question-at-a-time traffic from shared carrier IPs trips it. If it does, the reversal is a
+since. (Corrected in *What the eval found*: it was never the burst. The guard refuses Jio's shared
+IPv4 address outright, and the runs that worked went over IPv6.) In the app a refused call is not
+fatal — the lexer's half still fills the object and a line says the model was unreachable — but
+CGNAT is how a large share of Indian mobile users reach the internet. **Unmeasured, and the one
+thing that could reopen decision 17:** whether ordinary one-question-at-a-time traffic from shared
+carrier IPs trips it. (It does, on IPv4; see *What the eval found*.) If it does, the reversal is a
 funded key behind exactly one serverless function, and nothing else in the design moves.
 
 ---
@@ -760,6 +763,61 @@ the pie, five panels in named order, four radars, the record innings and each se
 - **A long opponent gives way before the season.** "BB McCullum v Royal Challengers Bengaluru ·
   2…" hid the one thing the row needed. The opponent truncates and carries its full name as a
   `title`; the season never does. `pnpm smoke` checks every record innings shows its season.
+
+## What the eval found (2026-09-27)
+
+**The 403 is the address, not the pace.** One request every 15 seconds from a Jio connection:
+IPv4 (Jio's carrier NAT, one shared public address) refused 6/6, IPv6 (Jio gives the device its
+own) accepted 6/6. classifier.dev's "anonymous proxy traffic" guard classes that shared IPv4 exit
+as a proxy and refuses every request from it, however spaced. Step 4 blamed a parallel burst and
+credited "sequential" with the fix; the sequential runs that worked went over IPv6 by chance.
+
+Node 22 races the two families and falls back to IPv4 when IPv6 takes 250ms to connect, and a
+kept-alive connection then carries every later request — one slow first connect and all 89 fail.
+`pnpm eval` sets `--dns-result-order=ipv6first --no-network-family-autoselection`, so it goes over
+IPv6 or not at all. On a network with no IPv6 it still 403s; there the only way through is a funded
+classifier.dev workspace key. A TypeSafe key is not one: classifier.dev does not accept it.
+
+**In the app nothing changes, and nothing can.** A page cannot pick the address family of a
+`fetch`; the browser's happy eyeballs already prefers IPv6, so a dual-stack phone on Jio gets
+through. Someone on IPv4 only, behind an address the guard has classed as a proxy, gets the
+lexer's half of every question and the line saying the model was unreachable. That is the case
+decision 17's caveat asked about, and it does happen. Kept as it is, deliberately: no key, no
+serverless function, no rate limit. The reversal is unchanged — a funded key behind exactly one
+function, called only on `proxy_requires_payment` — and the evidence that would justify it is how
+many real users see that line, which the app does not count.
+
+**Measured:** `pnpm eval` 81/89 exact, 7 more one click away, 99.3% right above the bar with 94.0%
+of answers clearing it. It is the first live run since the second pass's descriptions, which were
+owed one. Of the eight misses, seven are a field left unset under the bar that an offer chip
+repairs; the eighth is "Compare Raina and Rayudu", which names no statistic.
+
+## The bar at 0.80 (2026-09-27)
+
+`THRESHOLD` went from 0.90 to 0.80, asked for directly. The seven misses the offer chips used to
+repair apply without a click, and the first run at 0.80 was 85/89 exact against 81.
+
+**What it cost, and the fix.** Until then every miss was a field left unset; at 0.80 two answers at
+0.82 set a field wrongly, and neither answer looked wrong:
+
+- "Best economy by a wrist spinner" gained `bowler_arm: right`. Left-arm wrist spin exists, so the
+  board silently lost Kuldeep Yadav and Noor Ahmad (9th and 10th of 12).
+- "Which team has the most wins" gained `result: win`. The ranking held, but every side's matches
+  became its wins: Mumbai 157 of 157, a 100% record.
+
+Both were descriptions. `bowler_arm` now says plain "wrist spin" names no arm (leg-spin still
+means right-arm; `kohli-vs-legspin` holds it). Telling `result` that counting wins restricts
+nothing was not enough — it rose to 0.89, because its option read "won" and the question said
+"wins" — so the options now say "only in matches the side won" and "only in matches the side
+lost". `batter_overseas` was told a named country is not overseas, which clears the harmless
+"Australian batter" miss at 0.90.
+
+**Measured after the fix, two runs:** 87/89 and 88/89 exact, **no field set wrongly in either**,
+99.1–99.2% right above the bar with 96.2–96.3% of answers clearing it. The only miss in both is
+"Compare Raina and Rayudu", which names no statistic; the other, once, was "sixes in the 19th
+over" at 0.79, one offer away. The 0.80–0.90 band scored 94.1% of 17 and 84.2% of 19, against
+76.2% before the fix. The bar moves back if a wrong field turns up in that band that a
+description cannot fix.
 
 ## Build order
 

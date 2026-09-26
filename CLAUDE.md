@@ -28,9 +28,10 @@ at five (validated all-pairs for colour-blind separation); a sixth series is a s
 
 **The text box stays out of the way.** `src/classify.ts` is imported once by `app.tsx` and only
 ever calls `set()`, the same door a chip uses. Keep it deletable. Its check is `pnpm eval`, which
-calls classifier.dev for real, so it is a measurement and not a gate. Run it one request at a
-time: parallel bursts tripped a 403 proxy guard. Read *What step 4 found* in NOTES.md before
-changing its descriptions or its 0.90 threshold.
+calls classifier.dev for real, so it is a measurement and not a gate. It runs one request at a
+time and over IPv6 only: classifier.dev's 403 proxy guard refuses a carrier's shared IPv4 address
+outright (*What the eval found* in NOTES.md). Read *What step 4 found* in NOTES.md before
+changing its descriptions or its 0.80 threshold (lowered from 0.90; *The bar at 0.80*).
 
 **Ranked lists get their defaults as chips.** `settle` in `src/sql.ts` fills what a ranked list of
 players cannot do without — a floor on a rate (10 balls for a matchup, 60 for an open board), a
@@ -130,7 +131,7 @@ pnpm install
 pnpm etl          # JSON + CSV -> public/data/*.parquet. Its 21 asserts are the whole test suite
 pnpm corpus       # the 89 cases: valid, every field demanded or justified, and the lexer reads each as labelled
 pnpm sql          # the same 89, compiled to SQL and run against the Parquet
-pnpm eval         # the 89 through the classifier, for real: accuracy and calibration (needs network)
+pnpm eval         # the 89 through the classifier, for real: accuracy and calibration (needs network, IPv6)
 pnpm smoke        # the built app in headless Chrome: a check per view, typed or clicked, same number as Node
 pnpm bench        # the same wasm the browser runs, timed, in Node
 pnpm dev          # the app, at /. /spike.html is still step 1's measurement page

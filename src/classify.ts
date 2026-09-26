@@ -27,9 +27,11 @@ const URL = "https://classifier.dev/v1/classify";
  * three runs: 99.7% correct above 0.95, 49/50 at 0.90-0.95, and under 60% below 0.90. Raising it
  * to 0.95 was tried and cost 7 exact parses for one error — and a dropped filter is not safe
  * either: "Rohit vs spin" without the spin is Rohit's career line, the original reported bug.
- * The 0.6-0.9 band is decision 13's job: a chip that opens showing the alternatives.
+ * Lowered from 0.90 on 2026-09-27: two answers at 0.82 then set wrong filters, fixed in their
+ * descriptions, and two runs after were 87 and 88 of 89 exact with none (*The bar at 0.80*).
+ * The 0.5-0.8 band is decision 13's job: a chip that opens showing the alternatives.
  */
-export const THRESHOLD = 0.9;
+export const THRESHOLD = 0.8;
 
 /**
  * The gazetteer, read out of the Parquet: both spellings, because Cricsheet writes "V Kohli" and
@@ -66,7 +68,7 @@ const ATTRIBUTES = {
   batter_hand: pick("Does the question restrict to left-handed or right-handed batters — whether they are the ones measured or the ones being bowled to? If it contrasts BOTH hands, answer none.", {
     left: "left-handed batters, left-handers, lefties", right: "right-handed batters, right-handers",
   }),
-  bowler_arm: pick("Does the question restrict to bowlers of one arm? Off-spin and leg-spin are both right-arm; left-arm orthodox and left-arm pace are left-arm.", {
+  bowler_arm: pick("Does the question restrict to bowlers of one arm? Off-spin and leg-spin are both right-arm; left-arm orthodox and left-arm pace are left-arm. Plain 'wrist spin', 'wrist spinner', 'finger spin' or 'spin' names no arm — left-arm wrist spinners exist — answer none.", {
     left: "left-arm bowlers, left-arm pace, left-arm spin, left-arm orthodox",
     right: "right-arm bowlers, off-spin, off-spinners, leg-spin, leg-spinners",
   }),
@@ -79,7 +81,7 @@ const ATTRIBUTES = {
   batter_nat: pick("Does the question restrict to batters of one nationality?", Object.fromEntries(
     ["India", "Australia", "South Africa", "England", "West Indies", "New Zealand", "Sri Lanka", "Pakistan",
      "Afghanistan", "Bangladesh"].map((c) => [c, `batters from ${c}`]))),
-  batter_overseas: pick("Does the question restrict to overseas (non-Indian) batters or players? An overseas bowler, spinner or pacer is not an overseas batter — answer none.", {
+  batter_overseas: pick("Does the question restrict to overseas (non-Indian) batters or players? An overseas bowler, spinner or pacer is not an overseas batter — answer none. A named country — Australian, South African — is not this either: answer none.", {
     yes: "overseas batters, overseas players, foreign players",
   }),
   bowler_overseas: pick("Does the question restrict to overseas (non-Indian) bowlers?", {
@@ -88,8 +90,9 @@ const ATTRIBUTES = {
   innings: pick("Does the question restrict to batting first or chasing?", {
     first: "batting first, setting a total, defending", second: "chasing, batting second",
   }),
-  result: pick("Does the question restrict to matches the side won or lost?", {
-    win: "won, successfully defended, successful chase", loss: "lost, failed chase",
+  result: pick("Does the question look only at matches the side went on to win, or only at ones it lost? Counting results — most wins, most losses, win percentage, a side's record — looks at every match: answer none.", {
+    win: "only in matches the side won — in victories, a total successfully defended, a successful chase",
+    loss: "only in matches the side lost — in defeats, a failed chase",
   }),
 } satisfies Partial<Record<keyof Filters, Dim>>;
 
