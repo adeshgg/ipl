@@ -794,25 +794,30 @@ repairs; the eighth is "Compare Raina and Rayudu", which names no statistic.
 
 ## The bar at 0.80 (2026-09-27)
 
-`THRESHOLD` went from 0.90 to 0.80, asked for directly. `pnpm eval`: **85/89 exact** against 81,
-98.8% right above the bar with 96.1% of answers clearing it. The seven misses the offer chips used
-to repair now apply without a click.
+`THRESHOLD` went from 0.90 to 0.80, asked for directly. The seven misses the offer chips used to
+repair apply without a click, and the first run at 0.80 was 85/89 exact against 81.
 
-**What it cost, measured on the same run.** Until now every miss was a field left unset; at 0.80,
-three are a field set wrongly, and two of them change the answer without looking wrong:
+**What it cost, and the fix.** Until then every miss was a field left unset; at 0.80 two answers at
+0.82 set a field wrongly, and neither answer looked wrong:
 
-- "Best economy by a wrist spinner" gains `bowler_arm: right` (model 0.82). Left-arm wrist spin
-  exists, so the board silently loses Kuldeep Yadav and Noor Ahmad (9th and 10th of 12).
-- "Which team has the most wins" gains `result: win` (0.82). The ranking is unchanged, but every
-  side's matches become its wins: Mumbai 157 of 157, a 100% record.
-- "Most runs by an Australian batter" gains `batter_overseas` (0.90, so not the bar's doing, and
-  harmless: an Australian is overseas).
+- "Best economy by a wrist spinner" gained `bowler_arm: right`. Left-arm wrist spin exists, so the
+  board silently lost Kuldeep Yadav and Noor Ahmad (9th and 10th of 12).
+- "Which team has the most wins" gained `result: win`. The ranking held, but every side's matches
+  became its wins: Mumbai 157 of 157, a 100% record.
 
-The 0.80–0.90 band scored 76.2% of 21 here and 79.2% of 24 the run before, and confidence moves
-about ±0.05 between identical runs, so which questions land in it is partly chance. Each wrong
-answer is a description to sharpen — "wrist spin names no arm", "most wins does not restrict to
-won matches" — not a reason on its own to move the bar back; the bar moves back if the band keeps
-producing answers like these after the descriptions are fixed.
+Both were descriptions. `bowler_arm` now says plain "wrist spin" names no arm (leg-spin still
+means right-arm; `kohli-vs-legspin` holds it). Telling `result` that counting wins restricts
+nothing was not enough — it rose to 0.89, because its option read "won" and the question said
+"wins" — so the options now say "only in matches the side won" and "only in matches the side
+lost". `batter_overseas` was told a named country is not overseas, which clears the harmless
+"Australian batter" miss at 0.90.
+
+**Measured after the fix, two runs:** 87/89 and 88/89 exact, **no field set wrongly in either**,
+99.1–99.2% right above the bar with 96.2–96.3% of answers clearing it. The only miss in both is
+"Compare Raina and Rayudu", which names no statistic; the other, once, was "sixes in the 19th
+over" at 0.79, one offer away. The 0.80–0.90 band scored 94.1% of 17 and 84.2% of 19, against
+76.2% before the fix. The bar moves back if a wrong field turns up in that band that a
+description cannot fix.
 
 ## Build order
 
