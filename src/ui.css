@@ -463,6 +463,17 @@ button:active:not(:disabled) { transform: scale(0.97); }
 }
 .numbers { margin-top: 3rem; }
 
+/* Past three series, a panel each on one axis. A panel is narrow, so it names its first and last
+   season and leaves the rest to hover and to the numbers table; the others stay behind a rate's
+   line as faint context. */
+.panels { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: 3rem 2.5rem; }
+.panel h4 { margin: 0 0 1.25rem; font: 600 0.9375rem var(--sans); }
+.panels .plot { height: 8.5rem; }
+.panels .year { visibility: hidden; }
+.panels li:first-child .year, .panels li:last-child .year { visibility: visible; }
+.panels .dot { width: 0.375rem; height: 0.375rem; box-shadow: 0 0 0 1.5px var(--bg); }
+.line path.ghost { stroke: var(--line-strong); stroke-width: 1; }
+
 /* Several series: a key in the caption, and each season's numbers on hover, one per series, in
    its colour. The numbers table below has every one of them without a pointer. */
 .chart figcaption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem 1.5rem; }
@@ -521,25 +532,89 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .legend b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .legend span { font: 0.8125rem var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; }
 
+/* ── a side's record: won, lost and no result, as a pie with its numbers beside it ─────────── */
+.record { display: flex; flex-wrap: wrap; align-items: center; gap: 1.5rem 3rem; margin: 0 0 2.5rem; }
+.donut { flex: none; width: 13rem; height: 13rem; }
+/* Each slice is a dash of one circle, so a slice that is the whole ring needs no special case. It
+   sweeps round from nothing once, and morphs when the answer changes. */
+.donut .part {
+  fill: none;
+  stroke: var(--c, var(--faint));
+  stroke-dasharray: var(--len) 999;
+  stroke-dashoffset: var(--off);
+  transition: stroke-dasharray 600ms var(--ease-out), stroke-dashoffset 600ms var(--ease-out);
+}
+@starting-style { .donut .part { stroke-dasharray: 0 999; } }
+.donut text { text-anchor: middle; font-variant-numeric: tabular-nums; }
+.donut .total { fill: var(--ink); font: 600 24px var(--sans); letter-spacing: -0.03em; }
+.donut .unit { fill: var(--dim); font: 6.5px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; }
+.record ul { display: grid; gap: 1.25rem; margin: 0; padding: 0; list-style: none; }
+.record li { display: grid; grid-template-columns: auto 1fr; align-items: baseline; column-gap: 0.625rem; }
+.record li span { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.5rem; color: var(--dim); font-size: 0.9375rem; }
+.record li span::before { content: ""; width: 0.625rem; height: 0.625rem; border-radius: 2px; background: var(--c, var(--faint)); }
+.record li b { font-size: 2.25rem; font-weight: 600; line-height: 1.1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.record li i { font: normal 0.8125rem var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; }
+
+/* ── one statistic as horizontal bars: a name, a bar from zero, the number ────────────────── */
+.hbars { margin: 0 0 3rem; }
+.hbars figcaption { margin-bottom: 1.25rem; }
+.hbars ol { display: grid; grid-template-columns: fit-content(22rem) minmax(4rem, 1fr) auto; column-gap: 1rem; margin: 0; padding: 0; list-style: none; }
+.hbars li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 2.25rem; }
+.hbars .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9375rem; }
+.hbars .who small { margin-left: 0.625rem; color: var(--faint); font: 0.75rem var(--mono); }
+.hbars .yr { display: inline-block; width: 2.75rem; color: var(--dim); font: 0.75rem var(--mono); font-variant-numeric: tabular-nums; }
+.hbars .track { height: 0.875rem; }
+.hbars .track i {
+  display: block;
+  height: 100%;
+  background: var(--c, var(--accent));
+  border-radius: 0 4px 4px 0;
+  transform-origin: left;
+  transform: scaleX(var(--k));
+  transition: transform 320ms var(--ease-out), opacity 150ms ease;
+}
+@starting-style { .hbars .track i { transform: scaleX(0); } }
+.hbars b { font: 500 0.875rem var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+.hbars b span { color: var(--faint); font-weight: 400; }
+@media (hover: hover) and (pointer: fine) {
+  .hbars ol:hover .track i { opacity: 0.45; }
+  .hbars li:hover .track i { opacity: 1; }
+}
+@media (max-width: 40rem) {
+  .hbars ol { grid-template-columns: fit-content(11rem) minmax(3rem, 1fr) auto; column-gap: 0.625rem; }
+  .hbars .who small { display: block; margin: 0; line-height: 1.2; }
+  .record { gap: 1.5rem 2rem; }
+  .donut { width: 10rem; height: 10rem; }
+}
+
 /* ── the comparison: a radar and the numbers beside it ────────────────────────────────────── */
 .compare { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2.5rem; align-items: center; }
 .compare:not(:has(.radar)) { grid-template-columns: minmax(0, 44rem); }
+.compare .hbars { margin: 0; }
 .radar { width: 100%; max-width: 30rem; height: auto; justify-self: center; overflow: visible; }
 .radar .ring, .radar .spoke { fill: none; stroke: var(--line); stroke-width: 1; }
 .radar .ring:last-of-type { stroke: var(--line-strong); }
 .radar text { fill: var(--dim); font: 10.5px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
 .series { transition: opacity 150ms ease; }
-.series path { fill: var(--c); fill-opacity: 0.08; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; }
-.series circle { fill: var(--c); stroke: var(--bg); stroke-width: 1.5; }
+.series path { fill: var(--c, var(--accent)); fill-opacity: 0.08; stroke: var(--c, var(--accent)); stroke-width: 2; stroke-linejoin: round; }
+.series circle { fill: var(--c, var(--accent)); stroke: var(--bg); stroke-width: 1.5; }
 
-.versus th[data-s] { color: var(--ink); text-transform: none; letter-spacing: 0; font: 600 0.9375rem var(--sans); white-space: nowrap; }
+/* Past three, a radar each: a grid of them over the table, which then runs the full width. */
+.compare.is-panels { grid-template-columns: minmax(0, 1fr); }
+.radars { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: 1.5rem 2rem; }
+.radars .panel { margin: 0; }
+.radars figcaption { color: var(--ink); text-transform: none; letter-spacing: 0; font: 600 0.9375rem var(--sans); }
+.radars .radar { max-width: none; }
+.radars .radar text { font-size: 13px; letter-spacing: 0.04em; }
+
+.versus th.name { color: var(--ink); text-transform: none; letter-spacing: 0; font: 600 0.9375rem var(--sans); white-space: nowrap; }
 .swatch { display: inline-block; width: 0.625rem; height: 0.625rem; margin-right: 0.5rem; border-radius: 2px; background: var(--c); }
 .versus tbody th { font-size: 0.6875rem; }
 .versus .better { display: block; margin-top: 0.125rem; color: var(--faint); letter-spacing: 0.06em; text-transform: none; font-size: 0.6875rem; }
 .versus td { min-width: 6.5rem; font-size: 1.0625rem; font-weight: 500; }
 .versus .meter { display: block; width: 100%; margin-top: 0.4375rem; }
 .versus tr.sorted th { color: var(--ink); }
-.versus td, .versus th[data-s] { transition: opacity 150ms ease; }
+.versus td, .versus th.name { transition: opacity 150ms ease; }
 
 /* Hovering a series — its shape, its column or its name — lifts it everywhere and quiets the rest. */
 @media (hover: hover) and (pointer: fine) {
@@ -558,7 +633,7 @@ button:active:not(:disabled) { transform: scale(0.97); }
   .versus th:first-child { padding-left: 0; }
   .versus td { min-width: 0; font-size: 0.9375rem; }
   .versus th { white-space: normal; letter-spacing: 0.06em; }
-  .versus th[data-s] { font-size: 0.8125rem; white-space: normal; }
+  .versus th.name { font-size: 0.8125rem; white-space: normal; }
   .versus .swatch { margin-right: 0.3125rem; }
 }
 
@@ -584,10 +659,10 @@ td.sorted { color: var(--accent); font-weight: 500; }
 .meter { display: inline-block; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .meter i { display: block; height: 100%; background: var(--c, var(--accent)); border-radius: 2px; transform-origin: left; transform: scaleX(var(--k)); transition: transform 320ms var(--ease-out); }
 @starting-style { .meter i { transform: scaleX(0); } }
-table:not(.versus) .sorted { position: relative; padding-left: 7.5rem; }
+table:not(.versus, .drawn) .sorted { position: relative; padding-left: 7.5rem; }
 table:not(.versus) td .meter { position: absolute; left: 0.875rem; top: 50%; translate: 0 -50%; width: 5.5rem; }
 @media (max-width: 40rem) {
-  table:not(.versus) .sorted { padding-left: 4.5rem; }
+  table:not(.versus, .drawn) .sorted { padding-left: 4.5rem; }
   table:not(.versus) td .meter { width: 3rem; }
 }
 .numbers .scroll { margin-top: 1rem; }

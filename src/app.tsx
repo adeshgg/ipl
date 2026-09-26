@@ -27,7 +27,7 @@ import {
 import { compile, qualifierFor, roleOf, settle } from "./sql";
 import { boot, type Db, type Row } from "./db";
 import { PEOPLE_SQL, classify, peopleFrom, type Classified, type People } from "./classify";
-import { Answer, show, words, type Acts } from "./views";
+import { Answer, comparable, show, words, type Acts } from "./views";
 
 type Scalar = string | number | boolean;
 /** `search` is what the user types; `label` is what the chip shows once they have picked. */
@@ -320,7 +320,7 @@ function Report({ question, q }: { question: string; q: Query | null }) {
     try { localStorage.setItem(key, "1"); } catch { /* private mode: once this visit */ }
     setState("sent");
   };
-  if (state === "sent") return <p className="report" role="status">Thanks — that question is on the list.</p>;
+  if (state === "sent") return <p className="report" role="status">Thank you for telling us. We’ll look into it.</p>;
   if (state === "idle") return (
     <p className="report"><button onClick={() => setState("open")}>Not what you asked? Tell us</button></p>
   );
@@ -481,7 +481,7 @@ export function App() {
         // comparison draws its seasons, and a season chart sums them. A few milliseconds each, and
         // a second answer that fails costs only itself.
         const also = async (x: Query) => db.query(compile(x)).catch(() => undefined);
-        const trend = !q.bySeason && rows.length <= 3 && q.limit == null && q.groupBy !== "team_innings"
+        const trend = !q.bySeason && rows.length > 0 && comparable(rows, q)
           ? await also({ ...q, bySeason: true }) : undefined;
         const total = q.bySeason && q.limit == null ? await also({ ...q, bySeason: undefined }) : undefined;
         if (live) setResult({ q, rows, trend, total });
@@ -651,7 +651,7 @@ export function App() {
               Parquet — so the builder waits for the same boot the answers do, in the same space. */}
           <div className="chips">
             <span className="tag">Chips</span>
-            {!db ? <span className="waiting">{failed ? "—" : `${status}…`}</span> : (
+            {!db ? <span className="waiting">{failed ? "unavailable" : `${status}…`}</span> : (
               <div className="builder" aria-label="the question" role="group">
                 <AnimatePresence initial={false}>
                   {/* The statistic leads, because it is what the answer is about. A ranked list is
@@ -733,8 +733,8 @@ export function App() {
           {/* Everything the app has to admit sits in one place, above whatever it answered. */}
           {read?.error && (
             <p className="hint" role="status">
-              The model could not be reached, so only the parts that need none — names, seasons, overs
-              — were filled in. The chips can do the rest.
+              The model could not be reached, so only the parts that need none (names, seasons, overs)
+              were filled in. The chips can do the rest.
             </p>
           )}
           {read?.unknown.map((u) => (
@@ -759,7 +759,7 @@ export function App() {
           {!db && (
             <div className="boot" aria-label="loading">
               {failed ? (
-                <p className="decline" role="alert">The database did not start — {failed}. Reloading usually fixes it.</p>
+                <p className="decline" role="alert">The database did not start: {failed}. Reloading usually fixes it.</p>
               ) : (
                 <ol role="status">
                   {BOOT.map((step, i) => {
@@ -778,7 +778,7 @@ export function App() {
               )}
               <p>
                 {pending ? "Your question runs the moment the data is in." :
-                  "The first visit downloads about 9MB — the database and all 19 seasons — and then every answer is instant."}
+                  "The first visit downloads about 9MB (the database and all 19 seasons), and then every answer is instant."}
               </p>
             </div>
           )}
@@ -787,7 +787,7 @@ export function App() {
             <div className="empty">
               <p>
                 {read ? "Nothing in that question fits the vocabulary yet, so nothing ran. Build it out of " +
-                        "chips instead — and this is exactly the question worth telling us about. Or start from one of these:"
+                        "chips instead. This is exactly the question worth telling us about. Or start from one of these:"
                       : "Ask a question above, or build one out of chips. A few to start from:"}
               </p>
               <ul className="examples">

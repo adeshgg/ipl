@@ -124,6 +124,39 @@ check("two named rows are a comparison, in the order they were named",
 await wait(".compare ~ .chart .dot");
 check("a comparison draws its seasons underneath", (await page.$$(".compare ~ .chart .line path")).length === 2);
 
+// Past three named players, a panel each on one scale, not a fourth colour and not a table.
+const FIVE = [KOHLI, ROHIT, "4a8a2e3b", "dcce6f09", "1dc12ab9"];
+await open(base + link({ filters: { batter: FIVE }, groupBy: "batter", metric: "strike_rate", bySeason: true }));
+await wait(".chart.is-panels .panel .dot");
+const panels = await page.$$eval(".chart.is-panels .panel", (ps) => ps.map((p) => p.querySelector("h4")!.textContent));
+const own = await page.$$eval(".chart.is-panels .panel .line path:not(.ghost)", (ps) => ps.length);
+const k16 = await page.$eval('.chart.is-panels .panel [data-season="2016"]', (g) => g.getAttribute("data-value"));
+check("five batters by season are five panels, in the order they were named",
+  panels.join() === "V Kohli,RG Sharma,MS Dhoni,DA Warner,SK Raina" && own === 5 && k16 === "152.03",
+  `${panels.join(" / ")}, ${own} lines, Kohli 2016 ${k16}`);
+await open(base + link({ filters: { batter: FIVE.slice(0, 4) }, groupBy: "batter", metric: null }));
+await wait(".compare.is-panels .radar .series");
+check("four named batters are a comparison with a radar each",
+  (await page.$$(".radars .radar")).length === 4 && (await page.$$(".versus thead th.name")).length === 4);
+
+// A head-to-head is a pie of the matches, leading its numbers: 20 to CSK, 21 to MI, no washouts.
+await open(base + link({ filters: { team: ["Chennai Super Kings"], opponent: ["Mumbai Indians"] } }));
+await wait(".record .donut .part");
+const slices = await page.$$eval(".record li", (ls) => ls.map((l) => `${l.querySelector("span")!.textContent} ${l.querySelector("b")!.textContent}`));
+check("a head-to-head leads with its pie", slices.join() === "Chennai Super Kings won 20,Mumbai Indians won 21" &&
+  (await page.$$(".record .donut .part")).length === 2, slices.join(" / "));
+
+// A short ranked list is drawn as bars above the table: the record innings, each season's leader.
+await open(base + link({ groupBy: "player_innings", metric: "runs", limit: 10, having: { metric: "balls_faced", min: 10 } }));
+await wait(".hbars li");
+const record = await page.$$eval(".hbars li", (ls) => ls.map((l) => `${l.querySelector(".who")!.firstChild!.textContent} ${l.querySelector("b")!.textContent}`));
+check("the highest scores are bars, Gayle's 175 first", record.length === 10 && record[0] === "CH Gayle 175", record[0]);
+await open(base + link({ groupBy: "batter", metric: "runs", bySeason: true, limit: 1 }));
+await wait(".hbars li");
+const caps = await page.$$eval(".hbars li", (ls) => ls.map((l) => l.textContent!));
+check("each season's leader is a bar per season", caps.length === 19 && caps.includes("2016V Kohli973"),
+  `${caps.length} bars, ${caps.find((c) => c.startsWith("2016"))}`);
+
 // Anything else -> the ranked table. Level on 38 sixes, Klaasen and Kohli break by name.
 await open(base + link({ filters: { season: [2024] }, groupBy: "batter", metric: "sixes", limit: 10 }));
 const top = await firstRow();

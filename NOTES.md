@@ -714,6 +714,38 @@ by replaying the model's recorded answers (an individual innings' `highest_score
 the toss group's one statistic; "figures"); one description was sharpened (an overseas spinner is
 not an overseas batter), which only the next live run can measure.
 
+## What the charts-everywhere pass added (2026-09-27)
+
+Asked for directly: a head-to-head as a pie, any number of players drawn rather than tabled, and a
+graph wherever a graph says something. Decision 11 is unchanged: still four views, chosen by the
+rows, and each gained a picture.
+
+- **A side's record is a pie, and it leads.** One franchise in `team`, and the team bundle, draws
+  won, lost and no result as a donut above the numbers: "CSK vs MI" is 20 to 21 of 41. Colour
+  follows the side (the team named first is the first colour, the opponent the second, a washout
+  grey). A pie cannot tell 20 from 21 by eye, so every slice has its count and share beside it.
+  It needed `losses`: matches minus wins counts a no-result as a loss, which is the quietly wrong
+  number this app exists to avoid. `pnpm sql` holds it to the match table (MI 21).
+- **Any number of named players is a comparison.** "Kohli vs Rohit" is still a radar and two
+  coloured columns. Four, five, up to sixteen players added from the chips used to fall to the
+  ranked table; now they are a comparison too. Past three, the radar and the season chart become
+  small multiples (a panel each, every panel on the same axis, in the accent), because a fourth
+  overlaid colour cannot be told apart by a colour-blind reader and the three-colour cap stands. A
+  rate's panel keeps the other players as faint lines behind its own, so each panel says who and
+  where they stand. Sixteen panels covers every franchise, so "wins each season by team" with the
+  top chip removed is fifteen small bar charts.
+- **A short ranked list is drawn as bars above its table**: the top ten, the record innings (Gayle
+  175, "v Pune Warriors · 2013" beside him), each season's leader (19 bars, a season each), the
+  best figures read as 6/12. Thirty rows is the ceiling; past it the in-cell bar stays. A
+  comparison with fewer than three statistics (bat or field after the toss) has no radar shape,
+  so its lead statistic is two bars instead.
+- **Each season's leader is ranked, never a season chart.** With a top-N, `bySeason` is a list per
+  season whoever leads it; before, three seasons with the same leader drew it as a line.
+
+`comparable()` in `views.tsx` is the one definition of "rows the question asked to see side by
+side", and `app.tsx` asks it before fetching the seasons it draws underneath. `pnpm smoke` checks
+the pie, five panels in named order, four radars, the record innings and each season's leader.
+
 ## Build order
 
 The two unknowns that gated everything are closed, and all six steps are done. **Stop here and use
@@ -758,7 +790,7 @@ Stop after 6 and use it before deciding anything else.
 | `src/sql.ts` | the query object -> one SQL string. The only place SQL is assembled |
 | `src/sqlcheck.ts` | `pnpm sql` — compiles all 61 questions and runs them against the real Parquet |
 | `src/app.tsx` | the chips and the URL. Steps 3 and 6 |
-| `src/views.tsx` | the four views, chosen by result shape. Step 5 and the charts pass |
+| `src/views.tsx` | the four views, chosen by result shape. Step 5, the charts pass and charts everywhere |
 | `src/smoke.ts` | `pnpm smoke` — drives the built app in headless Chrome: a check per view, against Node |
 | `src/db.ts` | duckdb-wasm and the three Parquet files, booted once |
 | `src/ui.css`, `index.html` | the clothes. Motion is in `app.tsx`; decision 19 is step 6 |

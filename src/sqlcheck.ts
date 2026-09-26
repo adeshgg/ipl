@@ -117,6 +117,9 @@ await via("CSK v MI, matches", { filters: { team: [CSK], opponent: [MI] }, group
 await via("CSK v MI, CSK wins", { filters: { team: [CSK], opponent: [MI] }, groupBy: null, metric: "wins" }, "wins",
   `SELECT count(*) n FROM matches WHERE '${CSK}' IN (team1, team2) AND '${MI}' IN (team1, team2)
      AND coalesce(winner, eliminator) = '${CSK}'`);
+await via("CSK v MI, MI wins", { filters: { team: [CSK], opponent: [MI] }, groupBy: null, metric: "losses" }, "losses",
+  `SELECT count(*) n FROM matches WHERE '${CSK}' IN (team1, team2) AND '${MI}' IN (team1, team2)
+     AND coalesce(winner, eliminator) = '${MI}'`);
 // Tosses are counted in the matches a side batted in (the ponytail on `matches`): CSK won the toss
 // at Lucknow in 2023 and never batted before the rain. The truth here says so rather than hiding it.
 await via("tosses CSK won", { filters: { team: [CSK] }, groupBy: null, metric: "tosses_won" }, "tosses_won",

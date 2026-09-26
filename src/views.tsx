@@ -3,10 +3,13 @@
  * produced them — never by the classifier, and there is no view field on the query object to
  * disagree with the rows. Four `if`s, in `Answer`:
  *
- *   one row                           a stat line, and where a batter's runs came from
+ *   one row                           a stat line: where a batter's runs came from, a side's record as a pie
  *   rows keyed by season              a season chart: bars for a total, a line for a rate, one per group
- *   two or three rows, no top-N       a comparison: a radar, and the numbers side by side
- *   anything else                     the ranked table, its ranked column drawn as bars
+ *   two or three rows, or named ones  a comparison: a radar, and the numbers side by side
+ *   anything else                     the ranked table, its ranked column drawn as bars above it
+ *
+ * Past three series there is a panel each on one scale rather than a fourth colour, so any number
+ * of named players still gets its lines and its radar.
  *
  * Beside the answer, the other half of the same question when it adds something: a stat line or a
  * comparison draws its seasons underneath, and a season chart sums its seasons underneath. Same
@@ -16,9 +19,9 @@
  * SVGs draw in a fixed viewBox that CSS sizes — an SVG drawn at a measured width once left its bars
  * standing over the wrong seasons.
  */
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { METRICS, naturalDir, type MetricId, type Query } from "./query";
+import { GROUP_BY, METRICS, naturalDir, type MetricId, type Query } from "./query";
 import { bundleOf, roleOf } from "./sql";
 import type { Cell, Row } from "./db";
 
@@ -28,12 +31,34 @@ export const words = (s: string) => s.replace(/_/g, " ");
 
 const figure = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
 const cell = (v: Cell, isKey: boolean) =>
-  v === null ? "—" : typeof v === "number" && !isKey ? figure.format(v) : show(v);
+  v === null ? "–" : typeof v === "number" && !isKey ? figure.format(v) : show(v);
 const numeric = (v: Cell | undefined) => (typeof v === "number" ? v : 0);
 const EASE = [0.23, 1, 0.32, 1] as const;
 
-/** An overlaid chart past three series cannot keep them apart for a colour-blind reader. */
+/**
+ * An overlaid chart past three series cannot keep them apart for a colour-blind reader, so past
+ * three each series gets a panel of its own on one shared scale (small multiples), up to a panel
+ * per franchise. Past that it is a list, and a list is the table.
+ */
 const SERIES = 3;
+const PANELS = 16;
+/** A ranked list short enough to draw as bars without the chart becoming the table again. */
+const DRAWN = 30;
+
+/** How many ids the question named in the filter its group splits: Kohli, Rohit, Gill and Pant. */
+const namedIn = (q: Query) => {
+  const g = q.groupBy ? GROUP_BY[q.groupBy] : null;
+  const own = g && "own" in g ? (q.filters as Record<string, unknown>)[g.own] : undefined;
+  return Array.isArray(own) ? own.length : 0;
+};
+/**
+ * Rows the question asked to see side by side, not a list to rank: two or three of anything, or
+ * however many players the chips named. A top-N, or an innings list, is ranked. `app.tsx` asks the
+ * same thing before it fetches the seasons to draw underneath.
+ */
+export const comparable = (rows: Row[], q: Query) =>
+  q.limit == null && q.groupBy !== "team_innings" && q.groupBy !== "player_innings" &&
+  (rows.length <= SERIES || (namedIn(q) > 0 && rows.length <= PANELS));
 
 /**
  * What the columns of one row are. The statistics are the bundle `sql.ts` selected; everything
@@ -51,7 +76,7 @@ const columnsOf = (rows: Row[], q: Query) => {
 };
 /** The metric asked for leads; with none asked for, the first of the bundle does. */
 const leadOf = (stats: MetricId[], q: Query) => (q.metric && stats.includes(q.metric) ? q.metric : stats[0]!);
-const titleOf = (r: Row, keys: string[]) => show(r.name ?? keys.map((k) => show(r[k] ?? "—")).join(" · "));
+const titleOf = (r: Row, keys: string[]) => show(r.name ?? keys.map((k) => show(r[k] ?? "–")).join(" · "));
 /** What tells one series from another: the group's id, else its key. Season is the x-axis, never a series. */
 const seriesKeyOf = (keys: string[], ids: string[]) => ids[0] ?? keys.find((k) => k !== "season");
 
@@ -61,14 +86,15 @@ export interface Acts { metric(m: MetricId): void; sort(m: MetricId): void }
 export function Answer({ rows, q, means, trend, total, act }: {
   rows: Row[]; q: Query; means: string; trend?: Row[]; total?: Row[]; act: Acts;
 }) {
-  if (!rows.length) return <p className="empty">No rows — every delivery was filtered out.</p>;
+  if (!rows.length) return <p className="empty">No rows. Every delivery was filtered out.</p>;
   const { keys, ids } = columnsOf(rows, q);
   const sk = seriesKeyOf(keys, ids);
   const lines = sk ? new Set(rows.map((r) => r[sk])).size : 1;
+  // Each season's leader is a list per season, whoever it is: ranked, not a line per leader.
   const view =
     rows.length === 1 ? "stat"
-    : q.bySeason ? (lines <= SERIES ? "season" : "table")
-    : rows.length <= SERIES && q.limit == null && q.groupBy !== "team_innings" && q.groupBy !== "player_innings" ? "compare"
+    : q.bySeason ? (q.limit == null && lines <= PANELS ? "season" : "table")
+    : comparable(rows, q) ? "compare"
     : "table";
   // Seasons are worth drawing beside one row or a comparison only when there are two of them.
   const seasons = trend && new Set(trend.map((r) => r.season)).size > 1 ? trend : null;
@@ -85,7 +111,7 @@ export function Answer({ rows, q, means, trend, total, act }: {
         <SeasonChart rows={seasons} q={{ ...q, bySeason: true }} act={act} />
       )}
       {view === "season" && total?.length === 1 && <StatLine row={total[0]!} q={pooled} heading="every season together" />}
-      {view === "season" && total && total.length > 1 && total.length <= SERIES && (
+      {view === "season" && total && total.length > 1 && comparable(total, pooled) && (
         <section className="together" aria-label="every season together">
           <h3>every season together</h3>
           <Compare rows={total} q={pooled} />
@@ -100,9 +126,13 @@ function StatLine({ row, q, heading }: { row: Row; q: Query; heading?: string })
   const { keys, ids, stats } = columnsOf([row], q);
   const lead = leadOf(stats, q);
   const about = keys.filter((k) => !ids.includes(k));
+  const sides = sidesOf(row, q);
   return (
     <section className="stat" aria-label={heading ?? "the answer"}>
-      {heading ? <h3>{heading}</h3> : (row.name != null || about.length > 0) && <h2>{titleOf(row, about)}</h2>}
+      {heading ? <h3>{heading}</h3>
+        : row.name != null || about.length > 0 ? <h2>{titleOf(row, about)}</h2>
+        : sides && <h2>{sides.them ? `${sides.us} v ${sides.them}` : sides.us}</h2>}
+      {sides && <Record row={row} {...sides} />}
       <dl>
         {[lead, ...stats.filter((c) => c !== lead)].map((c) => (
           <div key={c} className={c === lead ? "lead" : ""}>
@@ -148,6 +178,62 @@ function RunSources({ row }: { row: Row }) {
   );
 }
 
+/**
+ * One side's record (a team filter holding one franchise, and the team bundle) as a pie, because
+ * won, lost and no result are the whole of the matches and nothing else is. The pie leads, and
+ * every slice has its count and share beside it, since a pie alone cannot tell 20 from 19.
+ */
+const sidesOf = (row: Row, q: Query) => {
+  const us = q.filters.team, them = q.filters.opponent;
+  return us?.length === 1 && "losses" in row && "wins" in row ? { us: us[0]!, them: them?.length === 1 ? them[0]! : null } : null;
+};
+
+const RING = 44, BAND = 14, AROUND = 2 * Math.PI * RING;
+function Record({ row, us, them }: { row: Row; us: string; them: string | null }) {
+  const played = numeric(row.matches), won = numeric(row.wins), lost = numeric(row.losses);
+  if (!played) return null;
+  // Colour follows the side: the team named first is always the first colour, its opponent the
+  // second, and a washout is no one's, so it is grey.
+  const parts = [
+    { label: `${us} won`, n: won, s: 0 },
+    { label: them ? `${them} won` : "lost", n: lost, s: 1 },
+    { label: "no result", n: played - won - lost, s: null },
+  ].filter((p) => p.n > 0);
+  const pct = (n: number) => `${Math.round((n / played) * 100)}%`;
+  // A 2px gap of paper between slices, as between any two fills; none when one slice is the lot.
+  const gap = parts.length > 1 ? 1.5 : 0;
+  let from = 0;
+  return (
+    <figure className="record">
+      <svg className="donut" viewBox="-60 -60 120 120" role="img"
+           aria-label={`${played} matches: ${parts.map((p) => `${p.label} ${p.n}`).join(", ")}.`}>
+        <g transform="rotate(-90)">
+          {parts.map((p) => {
+            const len = (p.n / played) * AROUND;
+            const arc = (
+              <circle key={p.label} className="part" r={RING} strokeWidth={BAND} data-s={p.s ?? undefined}
+                      style={{ "--len": Math.max(0, len - gap), "--off": -from } as CSSProperties} />
+            );
+            from += len;
+            return arc;
+          })}
+        </g>
+        <text className="total" y={4}>{played}</text>
+        <text className="unit" y={16}>matches</text>
+      </svg>
+      <ul>
+        {parts.map((p) => (
+          <li key={p.label} data-s={p.s ?? undefined}>
+            <span>{p.label}</span>
+            <b>{p.n}</b>
+            <i>{pct(p.n)}</i>
+          </li>
+        ))}
+      </ul>
+    </figure>
+  );
+}
+
 // ── rows keyed by season ──────────────────────────────────────────────────────────────────────
 /** Round up to 1, 2 or 5 times a power of ten, so the axis reads 0 / 250 / 500 and not 0 / 243. */
 const niceStep = (span: number, ticks = 4) => {
@@ -157,12 +243,16 @@ const niceStep = (span: number, ticks = 4) => {
 };
 
 /**
- * Up to three series — one per group, in the order the question named them — over one column per
- * season. Plain HTML in a grid, and a season with no row is a gap, not a zero. A total is bars from
- * zero, side by side when there is more than one series, which grow in and morph between answers
- * with a CSS transition. A rate is a line, because a rate does not stack: its axis hugs the values,
- * and the lines are an SVG stretched over the same grid (`preserveAspectRatio` none), so column i's
- * centre is x = i + ½ in both and the dots, which are HTML, stay round.
+ * One series per group, in the order the question named them, over one column per season. Plain
+ * HTML in a grid, and a season with no row is a gap, not a zero. A total is bars from zero, side by
+ * side when there is more than one series, which grow in and morph between answers with a CSS
+ * transition. A rate is a line, because a rate does not stack: its axis hugs the values, and the
+ * lines are an SVG stretched over the same grid (`preserveAspectRatio` none), so column i's centre
+ * is x = i + ½ in both and the dots, which are HTML, stay round.
+ *
+ * Up to three series share one plot, a colour each. Past three, each gets a panel of its own in the
+ * accent, on the same axis so the panels compare by height, and a rate's panel keeps everyone else
+ * as faint lines behind it: who it is, and where it stands, without a fourth colour.
  *
  * The buttons above it pick the statistic drawn, which is the query's metric — so the chips, the
  * link and the stat line all follow.
@@ -175,7 +265,7 @@ function SeasonChart({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
   const firsts = sk ? [...new Map(rows.map((r) => [r[sk], r])).values()] : [rows[0]!];
   const series = (sk ? inNamedOrder(firsts, sk, q) : firsts)
     .map((r) => ({ id: sk ? r[sk]! : null, name: titleOf(r, sk ? [sk] : []) }));
-  const many = series.length > 1;
+  const panels = series.length > SERIES;
 
   const cells = new Map(rows.map((r) => [`${sk ? String(r[sk]) : ""}|${Number(r.season)}`, r[column]]));
   const value = (id: Cell, s: number) => { const v = cells.get(`${id ?? ""}|${s}`); return typeof v === "number" ? v : null; };
@@ -184,12 +274,11 @@ function SeasonChart({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
   const seasons = Array.from({ length: last - first + 1 }, (_, i) => first + i);
   const present = series.flatMap((x) => seasons.map((s) => value(x.id, s))).filter((v): v is number => v !== null);
   const peak = Math.max(0, ...present), low = Math.min(...present);
-  const step = niceStep(rate ? peak - low : peak);
+  const step = niceStep(rate ? peak - low : peak, panels ? 3 : 4);
   const floor = rate ? Math.max(0, Math.floor(low / step) * step) : 0;
   const top = Math.max(floor + step, Math.ceil(peak / step) * step);
   const at = (v: number) => (v - floor) / (top - floor);
   const pct = (v: number) => `${at(v) * 100}%`;
-  const best = seasons.find((s) => value(series[0]!.id, s) === peak);
 
   // A gap in the seasons lifts the pen, so a line never draws through a season with no row.
   const line = (id: Cell) => seasons.map((s, i) => {
@@ -197,14 +286,74 @@ function SeasonChart({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
     if (v === null) return "";
     return `${i === 0 || value(id, s - 1) === null ? "M" : "L"}${i + 0.5} ${(100 - at(v) * 100).toFixed(2)}`;
   }).join("");
-  // One series takes the accent; several take their fixed series colours (ui.css).
-  const tint = (i: number) => (many ? { "data-s": i } : {});
+
+  /** One plot of these series, over the shared axis. `behind` are drawn faint, for context. */
+  const plot = (drawn: typeof series, behind: typeof series = []) => {
+    const many = drawn.length > 1;
+    // One series takes the accent; several take their fixed series colours (ui.css).
+    const tint = (i: number) => (many ? { "data-s": i } : {});
+    const own = seasons.map((s) => value(drawn[0]!.id, s));
+    const high = Math.max(...own.filter((v): v is number => v !== null));
+    const best = seasons[own.indexOf(high)];
+    return (
+      <div className="plot" role="img"
+           aria-label={`${words(column)} by season, ${first} to ${last}` +
+                       (many ? `, for ${drawn.map((x) => x.name).join(" and ")}.`
+                        : `${panels ? ` for ${drawn[0]!.name}` : ""}. Highest ${best}: ${figure.format(high)}.`)}>
+        {Array.from({ length: Math.round((top - floor) / step) + 1 }, (_, i) => floor + i * step).map((t) => (
+          <span key={t} className="tick" style={{ bottom: pct(t) }}>{figure.format(t)}</span>
+        ))}
+        {rate && (
+          <svg className="line" viewBox={`0 0 ${seasons.length} 100`} preserveAspectRatio="none" aria-hidden>
+            {behind.map((x) => <path key={String(x.id)} className="ghost" d={line(x.id)} vectorEffect="non-scaling-stroke" />)}
+            {/* Keyed by what it draws, so a new answer wipes its line in again instead of jumping. */}
+            {drawn.map((x, i) => <path key={`${i}${line(x.id)}`} d={line(x.id)} vectorEffect="non-scaling-stroke" {...tint(i)} />)}
+          </svg>
+        )}
+        <ol className="bars">
+          {seasons.map((s, n) => {
+            const v = own[n]!;
+            return (
+              // A panel is too narrow to label two seasons, so it says only its best.
+              <li key={s} data-season={s} data-value={many ? undefined : v ?? ""}
+                  className={!many && (s === best || (!panels && s === last)) ? "said" : ""}>
+                {rate
+                  ? drawn.map((x, i) => {
+                      const y = value(x.id, s);
+                      return y !== null && <i key={i} className="dot" style={{ bottom: pct(y) }} {...tint(i)} />;
+                    })
+                  : (
+                    <span className="group" style={{ "--n": drawn.length } as CSSProperties}>
+                      {drawn.map((x, i) => {
+                        const y = value(x.id, s);
+                        return <i key={i} className="bar" style={{ "--k": y === null ? 0 : at(y) } as CSSProperties} {...tint(i)} />;
+                      })}
+                    </span>
+                  )}
+                {many ? (
+                  <span className="values">
+                    {drawn.map((x, i) => {
+                      const y = value(x.id, s);
+                      return <b key={i} data-s={i}>{y === null ? "–" : figure.format(y)}</b>;
+                    })}
+                  </span>
+                ) : (
+                  <b className="value" style={{ bottom: pct(v ?? floor) }}>{v === null ? "–" : figure.format(v)}</b>
+                )}
+                <span className="year">{`'${String(s).slice(2)}`}</span>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    );
+  };
 
   return (
-    <figure className={`chart ${rate ? "is-line" : "is-bars"}${many ? " is-many" : ""}`}>
+    <figure className={`chart ${rate ? "is-line" : "is-bars"}${series.length > 1 && !panels ? " is-many" : ""}${panels ? " is-panels" : ""}`}>
       <figcaption>
-        <span>{words(column)}, season by season</span>
-        {many && (
+        <span>{words(column)}, season by season{panels && " · one scale"}</span>
+        {series.length > 1 && !panels && (
           <span className="key">
             {series.map((x, i) => <span key={String(x.id)} data-s={i}><i className="swatch" />{x.name}</span>)}
           </span>
@@ -215,53 +364,16 @@ function SeasonChart({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
           {stats.map((m) => <button key={m} aria-pressed={m === column} onClick={() => act.metric(m)}>{words(m)}</button>)}
         </div>
       )}
-      <div className="plot" role="img"
-           aria-label={`${words(column)} by season, ${first} to ${last}` +
-                       (many ? `, for ${series.map((x) => x.name).join(" and ")}.` : `. Highest ${best}: ${figure.format(peak)}.`)}>
-        {Array.from({ length: Math.round((top - floor) / step) + 1 }, (_, i) => floor + i * step).map((t) => (
-          <span key={t} className="tick" style={{ bottom: pct(t) }}>{figure.format(t)}</span>
-        ))}
-        {rate && (
-          <svg className="line" viewBox={`0 0 ${seasons.length} 100`} preserveAspectRatio="none" aria-hidden>
-            {/* Keyed by what it draws, so a new answer wipes its line in again instead of jumping. */}
-            {series.map((x, i) => <path key={`${i}${line(x.id)}`} d={line(x.id)} vectorEffect="non-scaling-stroke" {...tint(i)} />)}
-          </svg>
-        )}
-        <ol className="bars">
-          {seasons.map((s) => {
-            const v = value(series[0]!.id, s);
-            return (
-              <li key={s} data-season={s} data-value={many ? undefined : v ?? ""}
-                  className={!many && (s === best || s === last) ? "said" : ""}>
-                {rate
-                  ? series.map((x, i) => {
-                      const y = value(x.id, s);
-                      return y !== null && <i key={i} className="dot" style={{ bottom: pct(y) }} {...tint(i)} />;
-                    })
-                  : (
-                    <span className="group" style={{ "--n": series.length } as CSSProperties}>
-                      {series.map((x, i) => {
-                        const y = value(x.id, s);
-                        return <i key={i} className="bar" style={{ "--k": y === null ? 0 : at(y) } as CSSProperties} {...tint(i)} />;
-                      })}
-                    </span>
-                  )}
-                {many ? (
-                  <span className="values">
-                    {series.map((x, i) => {
-                      const y = value(x.id, s);
-                      return <b key={i} data-s={i}>{y === null ? "—" : figure.format(y)}</b>;
-                    })}
-                  </span>
-                ) : (
-                  <b className="value" style={{ bottom: pct(v ?? floor) }}>{v === null ? "—" : figure.format(v)}</b>
-                )}
-                <span className="year">{`'${String(s).slice(2)}`}</span>
-              </li>
-            );
-          })}
-        </ol>
-      </div>
+      {panels ? (
+        <div className="panels">
+          {series.map((x) => (
+            <section key={String(x.id)} className="panel" aria-label={x.name}>
+              <h4>{x.name}</h4>
+              {plot([x], rate ? series.filter((o) => o !== x) : [])}
+            </section>
+          ))}
+        </div>
+      ) : plot(series)}
       {/* Tooltips enhance, never gate: every number is here without a pointer. */}
       <details className="numbers">
         <summary>the numbers</summary>
@@ -277,6 +389,10 @@ function SeasonChart({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
  * pace against spin. The radar gives the shape at a glance and the table gives every number, with
  * a bar per cell against the larger of the row. The table's header is the legend, and hovering a
  * series anywhere lifts it everywhere (ui.css).
+ *
+ * Past three, a radar each, every spoke on the same scale, and the table grows a column per player
+ * with no colour to match. Below three statistics there is no shape to draw, so the statistic that
+ * leads is drawn as bars instead.
  */
 function Compare({ rows: ranked, q }: { rows: Row[]; q: Query }) {
   const { keys, ids, stats } = columnsOf(ranked, q);
@@ -286,15 +402,27 @@ function Compare({ rows: ranked, q }: { rows: Row[]; q: Query }) {
   const order = [lead, ...stats.filter((m) => m !== lead)];
   const names = rows.map((r) => titleOf(r, [key]));
   const peak = (m: MetricId) => Math.max(...rows.map((r) => numeric(r[m])));
+  const panels = rows.length > SERIES;
+  const tint = (s: number) => (panels ? {} : { "data-s": s });
   return (
-    <div className="compare">
-      {order.length >= 3 && <Radar rows={rows} stats={order} names={names} peak={peak} />}
+    <div className={`compare${panels ? " is-panels" : ""}`}>
+      {order.length < 3 ? <Bars rows={rows} metric={lead} tint={!panels} label={(_, i) => names[i]} />
+        : panels ? (
+          <div className="radars">
+            {rows.map((r, s) => (
+              <figure key={names[s]! + s} className="panel">
+                <figcaption>{names[s]}</figcaption>
+                <Radar rows={[r]} stats={order} names={[names[s]!]} peak={peak} />
+              </figure>
+            ))}
+          </div>
+        ) : <Radar rows={rows} stats={order} names={names} peak={peak} />}
       <div className="scroll">
         <table className="versus">
           <thead>
             <tr>
               <th />
-              {names.map((n, s) => <th key={s} data-s={s} className="num"><i className="swatch" />{n}</th>)}
+              {names.map((n, s) => <th key={s} {...tint(s)} className="num name">{!panels && <i className="swatch" />}{n}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -305,7 +433,7 @@ function Compare({ rows: ranked, q }: { rows: Row[]; q: Query }) {
                   {naturalDir(m) === "asc" && <span className="better"> lower is better</span>}
                 </th>
                 {rows.map((r, s) => (
-                  <td key={s} data-s={s} className="num">
+                  <td key={s} {...tint(s)} className="num">
                     {cell(r[m]!, false)}
                     <span className="meter" aria-hidden>
                       <i style={{ "--k": peak(m) ? numeric(r[m]) / peak(m) : 0 } as CSSProperties} />
@@ -371,7 +499,7 @@ function Radar({ rows, stats, names, peak }: {
         );
       })}
       {rows.map((r, s) => (
-        <g key={names[s]! + s} className="series" data-s={s}>
+        <g key={names[s]! + s} className="series" data-s={rows.length > 1 ? s : undefined}>
           <motion.path initial={{ d: centre }} animate={{ d: path(shape(r)) }} transition={move(s)} />
           {shape(r).map(([x, y], i) => (
             <motion.circle key={stats[i]} r={3.25} initial={{ cx: 0, cy: 0 }} animate={{ cx: x, cy: y }} transition={move(s)} />
@@ -382,14 +510,40 @@ function Radar({ rows, stats, names, peak }: {
   );
 }
 
+/**
+ * One statistic as horizontal bars from zero against the largest, a row per answer row with its
+ * name at the left and its number at the right, so a long name never collides with a bar and the
+ * gap between first and tenth reads without arithmetic. For economy the leader has the shortest
+ * bar: a length, not a score, and the caption says lower is better.
+ */
+function Bars({ rows, metric, label, then, tint }: {
+  rows: Row[]; metric: MetricId; label: (r: Row, i: number) => ReactNode; then?: string; tint?: boolean;
+}) {
+  const peak = Math.max(...rows.map((r) => numeric(r[metric])));
+  return (
+    <figure className="hbars">
+      <figcaption>{words(metric)}{naturalDir(metric) === "asc" && " · lower is better"}</figcaption>
+      <ol>
+        {rows.map((r, i) => (
+          <li key={i} {...(tint ? { "data-s": i } : {})}>
+            <span className="who">{label(r, i)}</span>
+            <span className="track" aria-hidden><i style={{ "--k": peak ? numeric(r[metric]) / peak : 0 } as CSSProperties} /></span>
+            <b>{cell(r[metric]!, false)}{then && <span>/{cell(r[then]!, false)}</span>}</b>
+          </li>
+        ))}
+      </ol>
+    </figure>
+  );
+}
+
 // ── anything else ─────────────────────────────────────────────────────────────────────────────
 /** Below this a table is short enough to read; past it, a box finds a name in it. */
 const FINDABLE = 12;
 
 /**
  * Leaderboards and long splits. A rank only when something is ranked, and then the ranked column
- * carries a bar from zero against the leader, so the gap between first and tenth reads without
- * doing arithmetic. For economy the leader has the shortest bar — it is a length, not a score.
+ * is drawn: as a bar chart above the table when the list is short enough to be one (the top ten,
+ * the record innings, each season's leader), and as a bar in each cell when it is longer.
  *
  * A statistic's heading re-ranks by it, and pressing it again turns the order round. That is the
  * query's metric and direction, not a sort of the rows on screen: a top ten sorted in place would
@@ -424,11 +578,21 @@ function Ranked({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
   const dir = ranked && (q.dir ?? naturalDir(ranked as MetricId));
   // Each season's single leader is first by definition, and a column of ones says nothing.
   const ranks = ranked && !(q.bySeason && q.limit === 1);
+  // The chart names a row the way a person would: Gayle, then "v Pune Warriors · 2013" in small.
+  const drawn = ranked && rows.length > 1 && rows.length <= DRAWN;
+  const barLabel = (r: Row) => {
+    const main = r.name != null ? show(r.name) : who.filter((c) => c !== "season" && c !== "opponent").map((c) => show(r[c] ?? "–")).join(" · ");
+    const more = [r.opponent != null && `v ${show(r.opponent)}`, !q.bySeason && r.season != null && show(r.season)].filter(Boolean).join(" · ");
+    return <>{q.bySeason && <span className="yr">{show(r.season!)}</span>}{main}{more && <small>{more}</small>}</>;
+  };
   const needle = find.trim().toLowerCase();
   const visible = rows.map((r, i) => ({ r, i }))
     .filter(({ r }) => !needle || who.some((c) => String(r[c] ?? "").toLowerCase().includes(needle)));
   return (
     <>
+      {/* A spell reads as its figures, 6/12, and not as a count of wickets. */}
+      {drawn && <Bars rows={rows} metric={ranked as MetricId} label={barLabel}
+                      then={q.groupBy === "player_innings" && then ? then : undefined} />}
       {rows.length > FINDABLE && (
         <label className="find">
           <input type="search" value={find} onChange={(e) => setFind(e.target.value)} autoComplete="off"
@@ -437,7 +601,7 @@ function Ranked({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
         </label>
       )}
       <div className="scroll">
-        <table>
+        <table className={drawn ? "drawn" : undefined}>
           <thead>
             <tr>
               {ranks && <th className="num rank">#</th>}
@@ -460,7 +624,7 @@ function Ranked({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
                 {ranks && <td className="num rank">{rank(i)}</td>}
                 {shown.map((c) => (
                   <td key={c} className={cls(c)}>
-                    {c === ranked && peak > 0 && (
+                    {c === ranked && peak > 0 && !drawn && (
                       <span className="meter" aria-hidden><i style={{ "--k": numeric(r[c]) / peak } as CSSProperties} /></span>
                     )}
                     {cell(r[c]!, keys.includes(c))}
