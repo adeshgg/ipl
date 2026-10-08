@@ -171,7 +171,7 @@ export async function classify(text: string, people: People): Promise<Classified
   try {
     const res = await fetch(URL, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-classifier-share-data": "false" },
       body: JSON.stringify({
         items: [JSON.stringify({
           domain: "Indian Premier League (IPL) cricket statistics, seasons 2008-2026",
