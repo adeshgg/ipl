@@ -76,7 +76,9 @@ const columnsOf = (rows: Row[], q: Query) => {
 };
 /** The metric asked for leads; with none asked for, the first of the bundle does. */
 const leadOf = (stats: MetricId[], q: Query) => (q.metric && stats.includes(q.metric) ? q.metric : stats[0]!);
-const titleOf = (r: Row, keys: string[]) => show(r.name ?? keys.map((k) => show(r[k] ?? "–")).join(" · "));
+// An innings is 1 or 2 in the data and "batting first" or "chasing" to whoever reads it.
+const titleOf = (r: Row, keys: string[]) =>
+  show(r.name ?? keys.map((k) => (k === "innings" ? (r[k] === 1 ? "batting first" : "chasing") : show(r[k] ?? "–"))).join(" · "));
 /** What tells one series from another: the group's id, else its key. Season is the x-axis, never a series. */
 const seriesKeyOf = (keys: string[], ids: string[]) => ids[0] ?? keys.find((k) => k !== "season");
 
@@ -86,7 +88,7 @@ export interface Acts { metric(m: MetricId): void; sort(m: MetricId): void }
 export function Answer({ rows, q, means, trend, total, act }: {
   rows: Row[]; q: Query; means: string; trend?: Row[]; total?: Row[]; act: Acts;
 }) {
-  if (!rows.length) return <p className="empty">No rows. Every delivery was filtered out.</p>;
+  if (!rows.length) return <p className="empty">{q.having ? "No rows. Nothing reached the minimum." : "No rows. Every delivery was filtered out."}</p>;
   const { keys, ids } = columnsOf(rows, q);
   const sk = seriesKeyOf(keys, ids);
   const lines = sk ? new Set(rows.map((r) => r[sk])).size : 1;
@@ -568,7 +570,7 @@ function Ranked({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
   };
   // Who a row is, in the words a person uses: an innings list names its batter or bowler.
   const who0 = q.groupBy === "team_innings" ? "team"
-    : q.groupBy === "player_innings" ? (roleOf(q) === "bowling" ? "bowler" : "batter")
+    : q.groupBy === "player_innings" || q.groupBy === "player_season" ? (roleOf(q) === "bowling" ? "bowler" : "batter")
     : q.groupBy === "player_of_match" ? "player" : q.groupBy;
   // A team's column is whichever side the question was about; to a reader it is just the team.
   const head = (c: string) => words(c === "name" ? who0 ?? c : c === "batting_team" || c === "bowling_team" ? "team" : c);

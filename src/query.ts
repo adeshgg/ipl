@@ -87,6 +87,16 @@ export const GROUP_BY = {
   player_innings: { column: "match_id, innings, player", label: "player_name", list: true, why: null },
   fielder: { column: "fielder", label: "fielder_name", list: true, own: "fielder", why: null },
   player_of_match: { column: "player_of_match", label: "player_of_match_name", list: true, why: null },
+  /** Powerplay against death: "powerplay vs death" names two values of a filter that holds one. */
+  phase: { column: "phase", label: null, why: null },
+  /** 1 = batting first, 2 = chasing. */
+  innings: { column: "innings", label: null, why: null },
+  /**
+   * One row = one player's season, ranked across all of them: "most sixes in a season" is Gayle's
+   * 59 in 2012 and Sooryavanshi's 72 in 2026 side by side, which `bySeason` with a top-N cannot
+   * say — that is the top N of each season.
+   */
+  player_season: { column: "player, season", label: "player_name", list: true, why: null },
   batter_hand: { column: "batter_hand", label: null, why: null },
   bowler_kind: { column: "bowler_kind", label: null, why: null },
   toss_decision: { column: "toss_decision", label: null, why: null },
@@ -180,6 +190,8 @@ export const METRICS = {
   balls_faced: { sql: FACED, grain: "deliveries", family: "batting", desc: "balls faced, excluding wides" },
   fours: { sql: "count(*) FILTER (runs_batter = 4)", grain: "deliveries", family: "batting", desc: "fours hit", why: "Batting display bundle only; no question sorts by it." },
   sixes: { sql: SIXES, grain: "deliveries", family: "batting", desc: "sixes hit" },
+  dots_faced: { sql: `count(*) FILTER (is_ball AND wides = 0 AND runs_batter = 0)`, grain: "deliveries", family: "batting", asked: true,
+                desc: "dot balls faced by a batter — balls faced that scored nothing off the bat" },
   dismissals: { sql: OUT, grain: "deliveries", family: "batting", desc: "times out", why: "Batting display bundle only; no question sorts by it." },
   average: { sql: ratio("sum(runs_batter)", OUT), grain: "deliveries", family: "batting", rate: true, desc: "batting average — runs per dismissal, not per innings" },
   strike_rate: { sql: ratio("sum(runs_batter)", FACED, 100), grain: "deliveries", family: "batting", rate: true, desc: "runs per 100 balls faced" },
@@ -187,6 +199,9 @@ export const METRICS = {
                    desc: "balls faced per six hit — how often a batter clears the rope; lower is better" },
   // ── bowling, ball grain ──
   wickets: { sql: WKTS, grain: "deliveries", family: "bowling", then: "runs_conceded", desc: "wickets credited to the bowler, excluding run-outs — with one row per innings, the best bowling figures" },
+  // A dot is a legal ball the bowler was charged nothing for, so it follows runs_conceded: a leg-bye is a dot.
+  dot_balls: { sql: `count(*) FILTER (is_legal AND runs_total - byes - legbyes - penalty = 0)`, grain: "deliveries", family: "bowling", asked: true,
+               desc: "dot balls bowled — legal balls with no runs conceded; for a batter's dots, use dots_faced" },
   runs_conceded: { sql: CONCEDED, grain: "deliveries", family: "bowling", desc: "runs conceded, excluding byes and leg-byes" },
   balls_bowled: { sql: LEGAL, grain: "deliveries", family: "bowling", desc: "legal balls bowled" },
   economy: { sql: ratio(CONCEDED, LEGAL, 6), grain: "deliveries", family: "bowling", lowerBetter: true, rate: true, desc: "runs conceded per over" },
