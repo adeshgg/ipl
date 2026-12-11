@@ -18,11 +18,13 @@ season-by-season chart or a ranked table, depending on what came back.
 Some questions it answers:
 
 - Kohli vs Rohit strike rate over the seasons
-- Who has dismissed Kohli the most?
-- Best death-over economy, minimum 500 balls
-- Suryakumar Yadav against spin since 2023
-- MI vs CSK, head to head
-- Most sixes in a single innings
+- Dhoni vs Pollard vs Russell strike rate at the death
+- Most sixes in a season
+- Sanju Samson for CSK vs for RR
+- SKY against spin and pace
+- CSK vs MI head to head
+
+Nicknames work too: *thala*, *hitman*, *sky*, *jaddu*, *abd*.
 
 It covers 1,243 IPL matches, 2008 to the 2026 final: about 296,000 balls.
 
