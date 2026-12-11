@@ -8,6 +8,7 @@
  * It drives the Chrome that is already installed (CHROME_PATH overrides), so there is no second
  * browser to download.
  */
+import { existsSync } from "node:fs";
 import { preview } from "vite";
 import puppeteer from "puppeteer-core";
 import type { Query } from "./query";
@@ -23,7 +24,7 @@ const check = (label: string, ok: boolean, detail = "") => {
   console.log(`${ok ? "ok  " : "FAIL"}  ${label}${detail && !ok ? `  (${detail})` : ""}`);
 };
 
-const server = await preview({ preview: { port: 4173, strictPort: true } });
+const server = await preview({ preview: { port: Number(process.env.SMOKE_PORT ?? 4173), strictPort: true } });
 const base = server.resolvedUrls!.local[0]!;
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true });
 const page = await browser.newPage();
@@ -313,6 +314,45 @@ await open(base + link({ filters: { batter: [KOHLI] } }));
 await wait(".report button");
 await page.click(".report button");
 check("an answer can be reported", Boolean(await page.$(".report.open input")));
+
+// ── sharing: an answer can be shared, and what is posted says only what the rows say ─────────
+// A desktop without a share sheet copies the link. Headless Chrome may have one, so take it away.
+await browser.defaultBrowserContext().overridePermissions(new URL(base).origin, ["clipboard-read", "clipboard-write", "clipboard-sanitized-write"]);
+await page.evaluateOnNewDocument(() => Object.defineProperty(Navigator.prototype, "share", { value: undefined }));
+const BUMRAH = "462411b3";
+await open(base + link({ filters: { batter: [KOHLI], bowler: [BUMRAH] } }));
+await wait(".share button.act");
+check("the share button renders on an answer", Boolean(await page.$(".share button.act")));
+await page.click(".share button.act");
+await page.waitForFunction(() => document.querySelector(".share [role=status]")?.textContent === "Link copied", { timeout: 5_000 }).catch(() => {});
+const copied = await page.evaluate(() => navigator.clipboard.readText().then((t) => t === location.href && t.includes("#")));
+check("with no share sheet, Share copies the link and says so",
+  copied && (await page.$eval(".share [role=status]", (e) => e.textContent)) === "Link copied");
+const intent = new URL(await page.$eval(".share a.act", (a) => (a as HTMLAnchorElement).href));
+const where = await page.evaluate(() => location.href);
+check("Post on X carries the verdict and the encoded link",
+  intent.origin + intent.pathname === "https://x.com/intent/post" && intent.searchParams.get("url") === where &&
+  intent.searchParams.get("text") === "Virat Kohli vs Jasprit Bumrah: runs 159, balls faced 108, dismissals 5, strike rate 147.22. Reviewed on Fan DRS" &&
+  (await page.$eval(".share a.act", (a) => a.getAttribute("target"))) === "_blank", intent.search);
+// A ranked list names its first row, with the number that row shows.
+await open(base + link({ groupBy: "batter", metric: "sixes", limit: 10 }));
+const gayle = await firstRow();
+await wait(".share a.act");
+const said = new URL(await page.$eval(".share a.act", (a) => (a as HTMLAnchorElement).href)).searchParams.get("text");
+check("a leaderboard's post names its leader and his number",
+  said === `Most sixes in the IPL: Chris Gayle, ${gayle.sixes}. Reviewed on Fan DRS`, `${said} / ${gayle.sixes}`);
+// A chart has no sentence worth the name, so it posts no number at all.
+await open(base + link({ filters: { batter: [KOHLI] }, bySeason: true }));
+await wait(".share a.act");
+check("a chart's post carries no number it cannot stand behind",
+  !/\d/.test(new URL(await page.$eval(".share a.act", (a) => (a as HTMLAnchorElement).href)).searchParams.get("text")!));
+
+// ── the link preview, in the page and in the files ───────────────────────────────────────────
+const meta = (sel: string) => page.$eval(sel, (e) => e.getAttribute("content")).catch(() => null);
+check("the page has its link-preview tags",
+  (await meta('meta[property="og:image"]')) === "https://ipl.adeshgg.in/og.png" &&
+  (await meta('meta[name="twitter:card"]')) === "summary_large_image" &&
+  existsSync("public/og.png") && existsSync("public/robots.txt") && existsSync("public/sitemap.xml"));
 
 check("no console errors", errors.length === 0, errors.join(" | "));
 
