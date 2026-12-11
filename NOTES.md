@@ -66,7 +66,10 @@ unrepresentable rather than merely unlikely.
 
 **7. The query object is the application state.** It lives in the URL. Text fills it, chips fill
 it, a link fills it; everything downstream reads it. Shareable, bookmarkable, diffable, testable
-without a browser.
+without a browser. The address is `?batter=virat-kohli&phase=death&by=bowler&stat=economy`; `src/link.ts`
+is the one place that knows the grammar, and `pnpm corpus` round-trips every labelled question
+and every name in the vocabulary through it. The first form, JSON in the hash, still opens and is
+rewritten to the short one. A name nobody has, or two people share, declines rather than dropping.
 
 **8. One nullable `metric` field, not a list.** There are two different things here: the *named
 metric* (what you sort by — often absent, as in "Kohli vs left-arm pace") and the *display bundle*
@@ -536,8 +539,8 @@ only for chips, which is the one thing CSS cannot do (exit and FLIP). A new kind
 in once, and the same kind updating in place does not animate.
 
 **Left alone on purpose:** the sixteen explicit `WHERE` lines in `sql.ts` (a data-driven loop
-would be shorter and harder to read against `pnpm sql`'s asserts), and JSON in the hash (the
-existing `ponytail:`).
+would be shorter and harder to read against `pnpm sql`'s asserts), and JSON in the hash (since replaced by
+`src/link.ts`).
 
 ## What the charts pass added (2026-09-23)
 
@@ -920,6 +923,7 @@ Stop after 6 and use it before deciding anything else.
 | `src/sql.ts` | the query object -> one SQL string. The only place SQL is assembled |
 | `src/sqlcheck.ts` | `pnpm sql` — compiles all 61 questions and runs them against the real Parquet |
 | `src/app.tsx` | the chips and the URL. Steps 3 and 6 |
+| `src/link.ts` | the query object <-> the address (`?batter=virat-kohli&...`), and the name lists it reads against. Checked by `pnpm corpus` |
 | `src/views.tsx` | the four views, chosen by result shape. Step 5, the charts pass and charts everywhere |
 | `src/smoke.ts` | `pnpm smoke` — drives the built app in headless Chrome: a check per view, against Node |
 | `src/db.ts` | duckdb-wasm and the three Parquet files, booted once |
