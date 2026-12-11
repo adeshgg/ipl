@@ -42,5 +42,15 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      // Cloudflare Web Analytics: cookieless page views, only on the real domain, so dev, CI and preview deploys aren't visits.
+      if (location.hostname.endsWith("adeshgg.in")) {
+        const s = document.createElement("script");
+        s.defer = true;
+        s.src = "https://static.cloudflareinsights.com/beacon.min.js";
+        s.dataset.cfBeacon = '{"token": "7dffd27013c64acfa2bb9d2f446aac63"}';
+        document.body.append(s);
+      }
+    </script>
   </body>
 </html>
