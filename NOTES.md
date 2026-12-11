@@ -819,6 +819,60 @@ over" at 0.79, one offer away. The 0.80–0.90 band scored 94.1% of 17 and 84.2%
 76.2% before the fix. The bar moves back if a wrong field turns up in that band that a
 description cannot fix.
 
+## What the banter run found (2026-12-11)
+
+Before launch, 60 questions of the kind fans type — nicknames, "X vs Y" in every sense, a player for
+two franchises, "in a season" — went through the exact text-box pipeline (`classify` then `compile`
+then the Parquet), each answer judged by hand against the data. **33 were right, 9 partly, and 18
+wrong, and not one of the 18 said so.** That is the failure this design exists to prevent, and nearly
+all of it was one thing: a word the vocabulary has no slot for, or a slot that holds one value
+given two, quietly dropped, with a plausible number left behind.
+
+**After, on the same 60 (a measurement like `pnpm eval`, not a gate):** 52 right, 4 shown with a
+note that names what the answer leaves out and offers the other reading, 4 declined out loud with
+the reason, **0 wrong**. The four with a note are the ones whose words ask for two tables or have two
+readings: Stokes's runs, wickets, strike rate and economy; Hardik against Arshdeep "runs and wickets";
+Pant for DC vs LSG, where LSG might be who he played against; and Jadeja's batting and bowling for
+two sides.
+
+- **Nicknames:** sky, abd, mr 360, thala, mahi, msd, hitman, jaddu, bhuvi, gabbar, universe boss,
+  maxi, russ, yuzi, kl, dk, jos, king kohli, chiku, nkr, stokesy, hettie. "ash" is left out: it is
+  Ashwin and Ashton Turner. A name that is unknown is still unknown, so a word beside a player and a
+  vs that is nobody ("abd vs gayle" before the fix) now says "not a player I know" instead of
+  answering about the other. `nearMisses` stayed as it was: a typo check needs five letters to
+  avoid reading half of English as a name, and these are three.
+- **Seasons, stage:** "2022 to 2026" is a range without "between". The playoffs include the final, so
+  naming both is the playoffs. "2024 vs 2025 vs 2026" is `bySeason`, a row each.
+- **Two values of a one-value filter** are a split, owned by the lexer as "spin or pace" already was
+  (the model offers it at 0.6–0.7, under the bar, and a dropped group pools): "powerplay vs death" is
+  `groupBy: phase`, "chasing vs batting first" `groupBy: innings`, "spin vs pace" `bowler_kind`.
+  A player named with two franchises is `groupBy: team` — "for DC vs LSG" reads LSG as a second side
+  he played for, since a team introduced by "for" makes the next one his, and the note offers the
+  other reading. Two splits in one question decline. The floor that forced one row per bowler is gone
+  when the opponent is a kind of bowler: "Klaasen against spin, min 300 balls" had no bowler with 300
+  balls and an empty table; a floor that removes every row now says so.
+- **Season records** are `groupBy: player_season`, ranked over all of them: Sooryavanshi's 72 sixes
+  in 2026, Gayle's 59 in 2012 behind. It is the ponytail in *What first use found*, closed with no
+  new field; `pnpm sql` asserts both numbers. A side's record in a season declines.
+- **Dots and sixes per ball:** `dot_balls` (a legal ball the bowler was charged nothing for — a leg-bye
+  is a dot, as it is not in his runs conceded) and `dots_faced`. "Sixes per ball" and "balls per
+  six" are `balls_per_six`, read by the lexer; the model never found it.
+- **Ranked by nothing:** a list with no statistic got ten rows in key order and rendered as a top ten.
+  `settle` no longer caps it, and the text box declines it: "ranked by what?".
+- **Declined, with the reason:** two grounds (offers each alone — pooling them answers a third
+  question), ranking grounds, two batting positions, "middle order" and the other bands the data
+  does not define, league against playoffs, and a phase in front of one stat among several
+  ("wickets, economy, powerplay wickets"), which a query would apply to all of them.
+- **Said beside the answer:** both batting and bowling figures asked for (one table is drawn, the other
+  is a click), and a role the model guessed below the bar when no statistic settles it. A role at
+  any confidence used to be taken.
+
+`pnpm corpus` holds the lexer half: 28 new cases, five of them the declines, and every supported
+case must read with no conflict and no unknown rival. It also runs `classify` with the network
+refused, which is enough for everything the lexer owns. ponytail: venue and batting position are
+declines, not splits; a group each is the upgrade the day two grounds or two slots are asked for
+often. The model's descriptions were not touched, so `pnpm eval` is unchanged and unrun.
+
 ## Build order
 
 The two unknowns that gated everything are closed, and all six steps are done. **Stop here and use

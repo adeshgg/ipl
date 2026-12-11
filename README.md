@@ -87,10 +87,10 @@ There's no unit-test framework. Each piece of logic has one script that fails if
 | Command | What it checks |
 |---|---|
 | `pnpm typecheck` | TypeScript |
-| `pnpm corpus` | 89 labelled questions: every part of the vocabulary is used by one, and the name and season parser reads each one as labelled |
+| `pnpm corpus` | 117 labelled questions, five of which must be declined: every part of the vocabulary is used by one, and the name and season parser reads each one as labelled |
 | `pnpm sql` | the same questions, compiled to SQL and run against the Parquet files, with known answers checked |
 | `pnpm smoke` | the built site in headless Chrome: each kind of answer, typed and clicked, gives the same number as Node |
-| `pnpm eval` | the 89 questions through the real classifier: how many it reads exactly. Needs the network |
+| `pnpm eval` | the answerable questions through the real classifier: how many it reads exactly. Needs the network |
 
 CI runs the first four on every push and pull request.
 

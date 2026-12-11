@@ -131,9 +131,9 @@ new harness, rebuilt against the new object in step 4.
 ```bash
 pnpm install
 pnpm etl          # JSON + CSV -> public/data/*.parquet. Its 21 asserts are the whole test suite
-pnpm corpus       # the 89 cases: valid, every field demanded or justified, and the lexer reads each as labelled
-pnpm sql          # the same 89, compiled to SQL and run against the Parquet
-pnpm eval         # the 89 through the classifier, for real: accuracy and calibration (needs network, IPv6)
+pnpm corpus       # the 117 cases (5 must decline): valid, every field demanded or justified, and the lexer reads each as labelled
+pnpm sql          # the same cases, compiled to SQL and run against the Parquet
+pnpm eval         # the 112 answerable cases through the classifier, for real: accuracy and calibration (needs network, IPv6)
 pnpm smoke        # the built app in headless Chrome: a check per view, typed or clicked, same number as Node
 pnpm bench        # the same wasm the browser runs, timed, in Node
 pnpm dev          # the app, at /. /spike.html is still step 1's measurement page

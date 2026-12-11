@@ -26,7 +26,7 @@ import {
 } from "./query";
 import { compile, qualifierFor, roleOf, settle } from "./sql";
 import { boot, type Db, type Row } from "./db";
-import { PEOPLE_SQL, classify, peopleFrom, type Classified, type People } from "./classify";
+import { PEOPLE_SQL, classify, peopleFrom, type Classified, type Note, type People } from "./classify";
 import { Answer, comparable, show, verdict, words, type Acts, type Namer } from "./views";
 
 type Scalar = string | number | boolean;
@@ -473,6 +473,16 @@ const EXAMPLES: { text: string; view: string; q: Query }[] = [
     q: settle({ filters: {}, groupBy: "bowler", metric: "bowling_strike_rate", having: { metric: "balls_bowled", min: 500 } }) },
 ];
 
+/** What the text box says beside an answer, or instead of one, with the other readings it offers. */
+function Said({ note, kind, set }: { note: Note; kind: string; set: (q: Query) => void }) {
+  return (
+    <p className={kind} role="status">
+      {note.text}{" "}
+      {note.tries?.map((t) => <span key={t.label}><button onClick={() => set(t.query)}>{t.label}</button>{" "}</span>)}
+    </p>
+  );
+}
+
 /** What one row of the answer means, said beside the row count. */
 const meansOf = (q: Query) =>
   q.groupBy ? `one row per ${words(q.groupBy)}${q.bySeason ? " per season" : ""}`
@@ -808,6 +818,8 @@ export function App() {
               <button onClick={() => retype(read.text.replace(u.word, u.canonical))}>ask about {u.canonical}</button>
             </p>
           ))}
+          {read?.declined && <Said note={read.declined} kind="hint decline" set={set} />}
+          {read?.notes.map((n) => <Said key={n.text} note={n} kind="hint" set={set} />)}
           {pooled && (
             <p className="hint">
               {(pooled.v as Scalar[]).length} {words(pooled.f)}s are added together into one row.{" "}
@@ -851,7 +863,8 @@ export function App() {
           {db && isEmpty(q) && (
             <div className="empty">
               <p>
-                {read ? "Nothing in that question fits the vocabulary yet, so nothing ran. Build it out of " +
+                {read?.declined ? "Nothing ran. Build it out of chips instead, or start from one of these:"
+                  : read ? "Nothing in that question fits the vocabulary yet, so nothing ran. Build it out of " +
                         "chips instead. This is exactly the question worth telling us about. Or start from one of these:"
                       : "Ask a question above, or build one out of chips. A few to start from:"}
               </p>
