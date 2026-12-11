@@ -5,14 +5,14 @@
  * returns the same number after going through duckdb-wasm, React and the URL — which is the part
  * no amount of type-checking can tell you, and the part that was shipped unverified once already.
  *
- * It drives the Chrome that is already installed (CHROME_PATH overrides), so there is no second
- * browser to download.
+ * It drives the Chrome that is already installed (CHROME or CHROME_PATH overrides), so there is no
+ * second browser to download. SMOKE_PORT moves the preview server off 4173.
  */
 import { preview } from "vite";
 import puppeteer from "puppeteer-core";
 import type { Query } from "./query";
 
-const CHROME = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME = process.env.CHROME ?? process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const KOHLI = "ba607b88", ROHIT = "740742ef";
 const link = (q: Partial<Query>) =>
   `#${encodeURIComponent(JSON.stringify({ filters: {}, groupBy: null, metric: null, ...q }))}`;
@@ -23,9 +23,10 @@ const check = (label: string, ok: boolean, detail = "") => {
   console.log(`${ok ? "ok  " : "FAIL"}  ${label}${detail && !ok ? `  (${detail})` : ""}`);
 };
 
-const server = await preview({ preview: { port: 4173, strictPort: true } });
+const server = await preview({ preview: { port: Number(process.env.SMOKE_PORT ?? 4173), strictPort: true } });
 const base = server.resolvedUrls!.local[0]!;
-const browser = await puppeteer.launch({ executablePath: CHROME, headless: true });
+// ponytail: --no-sandbox only on CI, where the runner is a throwaway container; locally Chrome keeps its sandbox.
+const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: process.env.CI ? ["--no-sandbox"] : [] });
 const page = await browser.newPage();
 const errors: string[] = [];
 page.on("pageerror", (e) => errors.push(String((e as Error).message ?? e)));
