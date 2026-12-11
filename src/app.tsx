@@ -444,36 +444,36 @@ let booting: Promise<Db> | null = null;
 const BOOT = ["downloading the database", "reading 19 seasons", "getting the chips ready"];
 
 /**
- * Where to start: twelve arguments fans were having before the 2026-12-16 auction (*What the banter
- * run found* in NOTES.md), and together every kind of answer — a season chart, a comparison, a
- * ranked table, a split, a rivalry. Each is the object its own
+ * Where to start: twelve fan arguments, at least one of every kind of answer (docs/questions-to-try.md
+ * has them grouped) — a head-to-head, a comparison, a season chart, a ranked list, a split, a season
+ * record, a rivalry — chosen for the players fans argue about and the answers that draw the most. Each is the object its own
  * words classify to, built through `settle` so its defaults are the chips a typed question gets.
  * Ids as in cases.ts. The smoke test clicks the second and third; keep them where they are.
  */
-const KOHLI = "ba607b88", ROHIT = "740742ef";
+const KOHLI = "ba607b88", ROHIT = "740742ef", BUMRAH = "462411b3";
 const EXAMPLES: { text: string; view: string; q: Query }[] = [
-  { text: "Most sixes in a season", view: "season records",
-    q: settle({ filters: {}, groupBy: "player_season", metric: "sixes" }) },
+  { text: "Kohli vs Bumrah", view: "head to head",
+    q: { filters: { batter: [KOHLI], bowler: [BUMRAH] }, groupBy: null, metric: null } },
   { text: "Kohli vs Rohit strike rate over the seasons", view: "season by season",
     q: { filters: { batter: [KOHLI, ROHIT] }, groupBy: "batter", metric: "strike_rate", bySeason: true } },
   { text: "Best bowlers against Kohli", view: "matchup",
     q: settle({ filters: { batter: [KOHLI] }, groupBy: "bowler", metric: null }) },
-  { text: "Pathirana vs Avesh Khan at the death", view: "auction: death bowlers",
-    q: { filters: { phase: "death", bowler: ["64839cb3", "eef2536f"] }, groupBy: "bowler", metric: null } },
-  { text: "Warner vs Ruturaj strike rate since 2023", view: "auction: is Warner done?",
-    q: { filters: { season: [2023, 2024, 2025, 2026], batter: ["dcce6f09", "45a43fe2"] }, groupBy: "batter", metric: "strike_rate" } },
-  { text: "Sanju Samson for CSK vs for RR", view: "the trade",
-    q: { filters: { team: ["Chennai Super Kings", "Rajasthan Royals"], batter: ["a4cc73aa"] }, groupBy: "team", metric: null } },
+  { text: "Most sixes in a season", view: "season records",
+    q: settle({ filters: {}, groupBy: "player_season", metric: "sixes" }) },
   { text: "Dhoni vs Pollard vs Russell strike rate at the death", view: "best finisher",
     q: { filters: { phase: "death", batter: ["4a8a2e3b", "a757b0d8", "bbd41817"] }, groupBy: "batter", metric: "strike_rate" } },
-  { text: "SKY against spin and pace", view: "can SKY play spin?",
-    q: { filters: { batter: ["271f83cd"] }, groupBy: "bowler_kind", metric: null } },
-  { text: "Bumrah economy by season", view: "Bumrah's 2026",
-    q: { filters: { bowler: ["462411b3"] }, groupBy: null, metric: "economy", bySeason: true } },
   { text: "Kohli in the powerplay vs the death", view: "phases",
     q: { filters: { batter: [KOHLI] }, groupBy: "phase", metric: null } },
+  { text: "Bumrah economy by season", view: "Bumrah's 2026",
+    q: { filters: { bowler: [BUMRAH] }, groupBy: null, metric: "economy", bySeason: true } },
+  { text: "Gill vs Jaiswal vs Abhishek Sharma in the powerplay", view: "the next openers",
+    q: { filters: { phase: "powerplay", batter: ["b4b99816", "6c19c6e5", "f29185a1"] }, groupBy: "batter", metric: null } },
+  { text: "SKY against spin and pace", view: "can SKY play spin?",
+    q: { filters: { batter: ["271f83cd"] }, groupBy: "bowler_kind", metric: null } },
   { text: "Best death-over economy, min 500 balls", view: "death bowling",
     q: settle({ filters: { phase: "death" }, groupBy: "bowler", metric: "economy", having: { metric: "balls_bowled", min: 500 } }) },
+  { text: "Rinku Singh in the 20th over", view: "the last over",
+    q: { filters: { over: [20, 20], batter: ["0a509d6b"] }, groupBy: null, metric: null } },
   { text: "CSK vs MI head to head", view: "rivalry",
     q: { filters: { team: ["Chennai Super Kings"], opponent: ["Mumbai Indians"] }, groupBy: null, metric: null } },
 ];
