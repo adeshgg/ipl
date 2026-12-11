@@ -342,7 +342,9 @@ await wait(".hint button");
 await wait(".answer");
 check("a pooled chip admits it", (await page.$eval(".hint", (e) => e.textContent!)).includes("added together"));
 const pooledFirst = Boolean(await page.$(".stat"));
-await page.click(".hint button");
+// A DOM click, not a mouse one: on a slow runner the chips above are still animating in, the hint
+// moves under the pointer, and the click lands beside the button (failed in CI once, 2026-12-11).
+await page.$eval(".hint button", (b) => (b as HTMLButtonElement).click());
 await page.waitForFunction(() => document.querySelectorAll(".versus thead th[data-s]").length === 2, { timeout: 30_000 })
   .catch(() => {});
 const after = await page.$$eval(".versus thead th[data-s]", (r) => r.length);
