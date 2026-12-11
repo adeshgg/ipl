@@ -444,33 +444,38 @@ let booting: Promise<Db> | null = null;
 const BOOT = ["downloading the database", "reading 19 seasons", "getting the chips ready"];
 
 /**
- * Where to start: ten questions, each a different thing the app can do, and together every kind
- * of answer — a stat line, a season chart, a comparison, a ranked table. Each is the object its own
+ * Where to start: twelve arguments fans were having before the 2026-12-16 auction (*What the banter
+ * run found* in NOTES.md), and together every kind of answer — a season chart, a comparison, a
+ * ranked table, a split, a rivalry. Each is the object its own
  * words classify to, built through `settle` so its defaults are the chips a typed question gets.
  * Ids as in cases.ts. The smoke test clicks the second and third; keep them where they are.
  */
-const KOHLI = "ba607b88";
+const KOHLI = "ba607b88", ROHIT = "740742ef";
 const EXAMPLES: { text: string; view: string; q: Query }[] = [
-  { text: "CSK vs MI head to head", view: "rivalry",
-    q: { filters: { team: ["Chennai Super Kings"], opponent: ["Mumbai Indians"] }, groupBy: null, metric: null } },
+  { text: "Most sixes in a season", view: "season records",
+    q: settle({ filters: {}, groupBy: "player_season", metric: "sixes" }) },
   { text: "Kohli vs Rohit strike rate over the seasons", view: "season by season",
-    q: { filters: { batter: [KOHLI, "740742ef"] }, groupBy: "batter", metric: "strike_rate", bySeason: true } },
+    q: { filters: { batter: [KOHLI, ROHIT] }, groupBy: "batter", metric: "strike_rate", bySeason: true } },
   { text: "Best bowlers against Kohli", view: "matchup",
     q: settle({ filters: { batter: [KOHLI] }, groupBy: "bowler", metric: null }) },
-  { text: "Bat or field after winning the toss at Chepauk", view: "the toss at a ground",
-    q: settle({ filters: { venue: ["MA Chidambaram Stadium"] }, groupBy: "toss_decision", metric: null }) },
-  { text: "Most runs each season", view: "orange caps",
-    q: settle({ filters: {}, groupBy: "batter", metric: "runs", bySeason: true }) },
-  { text: "Best bowling figures in an innings", view: "records",
-    q: settle({ filters: {}, groupBy: "player_innings", metric: "wickets" }) },
-  { text: "Bat or field after winning the toss", view: "the toss",
-    q: settle({ filters: {}, groupBy: "toss_decision", metric: null }) },
-  { text: "Kohli at the Chinnaswamy", view: "at a ground",
-    q: { filters: { batter: [KOHLI], venue: ["M Chinnaswamy Stadium"] }, groupBy: null, metric: null } },
-  { text: "Highest individual scores", view: "records",
-    q: settle({ filters: {}, groupBy: "player_innings", metric: "runs" }) },
-  { text: "Best bowling strike rate, min 500 balls", view: "balls per wicket",
-    q: settle({ filters: {}, groupBy: "bowler", metric: "bowling_strike_rate", having: { metric: "balls_bowled", min: 500 } }) },
+  { text: "Pathirana vs Avesh Khan at the death", view: "auction: death bowlers",
+    q: { filters: { phase: "death", bowler: ["64839cb3", "eef2536f"] }, groupBy: "bowler", metric: null } },
+  { text: "Warner vs Ruturaj strike rate since 2023", view: "auction: is Warner done?",
+    q: { filters: { season: [2023, 2024, 2025, 2026], batter: ["dcce6f09", "45a43fe2"] }, groupBy: "batter", metric: "strike_rate" } },
+  { text: "Sanju Samson for CSK vs for RR", view: "the trade",
+    q: { filters: { team: ["Chennai Super Kings", "Rajasthan Royals"], batter: ["a4cc73aa"] }, groupBy: "team", metric: null } },
+  { text: "Dhoni vs Pollard vs Russell strike rate at the death", view: "best finisher",
+    q: { filters: { phase: "death", batter: ["4a8a2e3b", "a757b0d8", "bbd41817"] }, groupBy: "batter", metric: "strike_rate" } },
+  { text: "SKY against spin and pace", view: "can SKY play spin?",
+    q: { filters: { batter: ["271f83cd"] }, groupBy: "bowler_kind", metric: null } },
+  { text: "Bumrah economy by season", view: "Bumrah's 2026",
+    q: { filters: { bowler: ["462411b3"] }, groupBy: null, metric: "economy", bySeason: true } },
+  { text: "Kohli in the powerplay vs the death", view: "phases",
+    q: { filters: { batter: [KOHLI] }, groupBy: "phase", metric: null } },
+  { text: "Best death-over economy, min 500 balls", view: "death bowling",
+    q: settle({ filters: { phase: "death" }, groupBy: "bowler", metric: "economy", having: { metric: "balls_bowled", min: 500 } }) },
+  { text: "CSK vs MI head to head", view: "rivalry",
+    q: { filters: { team: ["Chennai Super Kings"], opponent: ["Mumbai Indians"] }, groupBy: null, metric: null } },
 ];
 
 /** What the text box says beside an answer, or instead of one, with the other readings it offers. */
@@ -866,7 +871,7 @@ export function App() {
                 {read?.declined ? "Nothing ran. Build it out of chips instead, or start from one of these:"
                   : read ? "Nothing in that question fits the vocabulary yet, so nothing ran. Build it out of " +
                         "chips instead. This is exactly the question worth telling us about. Or start from one of these:"
-                      : "Ask a question above, or build one out of chips. A few to start from:"}
+                      : "Type an argument above, or build one out of chips. A few that fans are having right now:"}
               </p>
               <ul className="examples">
                 {EXAMPLES.map((x) => (

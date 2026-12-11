@@ -209,23 +209,29 @@ export async function classify(text: string, people: People): Promise<Classified
   let error: string | undefined;
   try {
     if (early) throw new Error("not asked");
-    const res = await fetch(URL, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-classifier-share-data": "false" },
-      body: JSON.stringify({
-        items: [JSON.stringify({
-          domain: "Indian Premier League (IPL) cricket statistics, seasons 2008-2026",
-          question: lx.masked,
-        })],
-        dimensions: dims,
-        // "smart" re-asks low-confidence answers of an LLM, which would void the calibration.
-        tier: "fast",
-      }),
-    });
-    if (!res.ok) throw new Error(`classifier said ${res.status}: ${(await res.text()).slice(0, 160)}`);
-    const body = (await res.json()) as { results?: { dimensions?: Record<string, { label: string; scores: Record<string, number> }> }[] };
-    for (const [k, d] of Object.entries(body.results?.[0]?.dimensions ?? {}))
-      answers[k] = { label: d.label, confidence: d.scores[d.label] ?? 0 };
+    // classifier.dev takes at most 20 questions a request, and seven named players take it past
+    // that, so the rest go in a second request alongside (the free tier allows four at once).
+    const all = Object.entries(dims), chunks: (typeof all)[] = [];
+    for (let i = 0; i < all.length; i += 20) chunks.push(all.slice(i, i + 20));
+    await Promise.all(chunks.map(async (chunk) => {
+      const res = await fetch(URL, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-classifier-share-data": "false" },
+        body: JSON.stringify({
+          items: [JSON.stringify({
+            domain: "Indian Premier League (IPL) cricket statistics, seasons 2008-2026",
+            question: lx.masked,
+          })],
+          dimensions: Object.fromEntries(chunk),
+          // "smart" re-asks low-confidence answers of an LLM, which would void the calibration.
+          tier: "fast",
+        }),
+      });
+      if (!res.ok) throw new Error(`classifier said ${res.status}: ${(await res.text()).slice(0, 160)}`);
+      const body = (await res.json()) as { results?: { dimensions?: Record<string, { label: string; scores: Record<string, number> }> }[] };
+      for (const [k, d] of Object.entries(body.results?.[0]?.dimensions ?? {}))
+        answers[k] = { label: d.label, confidence: d.scores[d.label] ?? 0 };
+    }));
   } catch (e) {
     // No model is still an answer: the lexer's half of the question goes through on its own.
     error = early ? undefined : (e as Error).message;
@@ -237,7 +243,11 @@ export async function classify(text: string, people: People): Promise<Classified
   const only = { batter: lx.families.batting && !lx.families.bowling, bowler: lx.families.bowling && !lx.families.batting };
   const sideOf = (m: Mention) => {
     const a = answers[m.placeholder];
-    const label: "batter" | "bowler" | "fielder" = a?.label === "bowler" || a?.label === "fielder" ? a.label : "batter";
+    // A keeper is a fielder only when the question is about fielding: "compare Dhoni, Karthik and
+    // Buttler" is three batters, though the model, knowing them as keepers, says fielder.
+    const fielding = /\b(catch|caught|stump|field|keep|run[- ]?outs?)/i.test(lx.masked);
+    const label: "batter" | "bowler" | "fielder" =
+      a?.label === "bowler" || (a?.label === "fielder" && fielding) ? a.label : "batter";
     if (a && a.confidence >= THRESHOLD) return { role: label, guessed: false };
     if (only.bowler) return { role: "bowler" as const, guessed: false };
     if (only.batter) return { role: "batter" as const, guessed: false };
@@ -327,7 +337,13 @@ export async function classify(text: string, people: People): Promise<Classified
     text: "Two grounds cannot be compared yet, and adding them together would answer a third question. Ask about one:",
     tries: venues.map((v) => ({ label: v.canonical, query: { ...built, filters: { ...built.filters, venue: [v.id] } } })),
   } : null;
-  const declined: Note | undefined = (early || refuse || unranked) ? { text: (early ?? refuse ?? unranked)! } : grounds ?? undefined;
+  // A statistic the model offered under the bar is one click away, not lost with the question:
+  // "lowest total successfully defended" comes back as runs at 0.79.
+  const offered = answers.metric && answers.metric.label !== NONE && answers.metric.confidence >= OFFER ? answers.metric.label : null;
+  const declined: Note | undefined =
+    unranked && !early && !refuse && offered
+      ? { text: "Not sure what this is ranked by. Did you mean:", tries: [{ label: `ranked by ${offered.replaceAll("_", " ")}`, query: build(["metric"]) }] }
+      : (early || refuse || unranked) ? { text: (early ?? refuse ?? unranked)! } : grounds ?? undefined;
 
   if (!declined) {
     if (lx.rival)
