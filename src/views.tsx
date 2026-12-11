@@ -541,6 +541,12 @@ function Bars({ rows, metric, label, then, tint }: {
 export type Namer = (field: string, id: string) => string | undefined;
 
 const LIST = new Intl.ListFormat("en");
+/** How a fan writes one figure: "159 runs", "1 six", but "strike rate 147.22", a rate before its number. */
+const said = (c: string, v: Cell) => {
+  const n = cell(v, false), w = words(c);
+  if (c in METRICS && "rate" in METRICS[c as MetricId]) return `${w} ${n}`;
+  return `${n} ${v === 1 && c !== "innings" ? w.replace(/^sixes/, "six").replace(/^(\w+?)s\b/, "$1") : w}`;
+};
 const WHEN: Record<string, string> = {
   powerplay: "in the powerplay", middle: "in the middle overs", death: "at the death",
   league: "in league games", playoffs: "in the playoffs", final: "in the final",
@@ -603,7 +609,7 @@ export function verdict(rows: Row[], q: Query, name: Namer): string | null {
     const title = q.groupBy ? who(r) : s.who || "The IPL";
     const order = [lead, ...GIST, ...stats].filter((c, i, all) => stats.includes(c) && r[c] != null && all.indexOf(c) === i);
     for (const n of [4, 3, 2, 1]) {
-      const line = `${put(title, about)}: ${order.slice(0, n).map((c) => `${words(c)} ${cell(r[c]!, false)}`).join(", ")}.`;
+      const line = `${put(title, about)}: ${order.slice(0, n).map((c) => said(c, r[c]!)).join(", ")}.`;
       if (line.length <= 170) return line;
     }
     return null;

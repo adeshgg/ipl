@@ -333,7 +333,7 @@ const intent = new URL(await page.$eval(".share a.act", (a) => (a as HTMLAnchorE
 const where = await page.evaluate(() => location.href);
 check("Post on X carries the verdict and the encoded link",
   intent.origin + intent.pathname === "https://x.com/intent/post" && intent.searchParams.get("url") === where &&
-  intent.searchParams.get("text") === "Virat Kohli vs Jasprit Bumrah: runs 159, balls faced 108, dismissals 5, strike rate 147.22. Reviewed on Fan DRS" &&
+  intent.searchParams.get("text") === "Virat Kohli vs Jasprit Bumrah: 159 runs, 108 balls faced, 5 dismissals, strike rate 147.22. Reviewed on Fan DRS" &&
   (await page.$eval(".share a.act", (a) => a.getAttribute("target"))) === "_blank", intent.search);
 // A ranked list names its first row, with the number that row shows.
 await open(base + link({ groupBy: "batter", metric: "sixes", limit: 10 }));
