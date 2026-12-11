@@ -351,7 +351,7 @@ check("a chart's post carries no number it cannot stand behind",
 // ── the link preview, in the page and in the files ───────────────────────────────────────────
 const meta = (sel: string) => page.$eval(sel, (e) => e.getAttribute("content")).catch(() => null);
 check("the page has its link-preview tags",
-  (await meta('meta[property="og:image"]')) === "https://ipl.adeshgg.in/og.png" &&
+  (await meta('meta[property="og:image"]')) === "https://fan-drs.adeshgg.in/og.png" &&
   (await meta('meta[name="twitter:card"]')) === "summary_large_image" &&
   existsSync("public/og.png") && existsSync("public/robots.txt") && existsSync("public/sitemap.xml"));
 

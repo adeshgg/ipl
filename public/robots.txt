@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://ipl.adeshgg.in/sitemap.xml
+Sitemap: https://fan-drs.adeshgg.in/sitemap.xml

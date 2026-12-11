@@ -4,7 +4,7 @@
 *Bumrah at the death*, or *MI against CSK*, and get the verdict from every ball bowled in the IPL
 since 2008.
 
-**[ipl.adeshgg.in](https://ipl.adeshgg.in/)**
+**[fan-drs.adeshgg.in](https://fan-drs.adeshgg.in/)**
 
 ![Fan DRS answering "Kohli vs Bumrah"](docs/screenshot.png)
 
@@ -24,7 +24,8 @@ Some questions it answers:
 - SKY against spin and pace
 - CSK vs MI head to head
 
-Nicknames work too: *thala*, *hitman*, *sky*, *jaddu*, *abd*.
+Nicknames work too: *thala*, *hitman*, *sky*, *jaddu*, *abd*. There are more in
+[docs/questions-to-try.md](docs/questions-to-try.md), grouped by the kind of answer.
 
 It covers 1,243 IPL matches, 2008 to the 2026 final: about 296,000 balls.
 

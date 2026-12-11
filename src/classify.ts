@@ -40,13 +40,20 @@ export const THRESHOLD = 0.8;
  * with no id, so it stays unmasked instead of silently becoming the wrong person.
  */
 export const PEOPLE_SQL = `
-  SELECT name, CASE WHEN count(DISTINCT id) = 1 THEN any_value(id) END AS id FROM (
+  SELECT name, CASE WHEN count(DISTINCT id) = 1 THEN any_value(id) END AS id, bool_and(bowls) AS bowls FROM (
     SELECT DISTINCT regexp_replace(full_name, ' \\(.*\\)$', '') AS name, person_id AS id
     FROM innings_player WHERE full_name IS NOT NULL
-    UNION SELECT DISTINCT name, person_id FROM innings_player)
+    UNION SELECT DISTINCT name, person_id FROM innings_player) n
+  JOIN (SELECT person_id, sum(balls_bowled) > sum(balls) AS bowls FROM innings_player GROUP BY person_id) r
+    ON r.person_id = n.id
   GROUP BY name`;
-export const peopleFrom = (rows: Record<string, unknown>[]): People =>
-  Object.fromEntries(rows.map((r) => [String(r.name), r.id == null ? null : String(r.id)]));
+/** Who has bowled more balls than he has faced: the side a name is on when the model is unsure. */
+const BOWLS = new WeakMap<People, Set<string>>();
+export const peopleFrom = (rows: Record<string, unknown>[]): People => {
+  const people: People = Object.fromEntries(rows.map((r) => [String(r.name), r.id == null ? null : String(r.id)]));
+  BOWLS.set(people, new Set(rows.filter((r) => r.bowls && r.id != null).map((r) => String(r.id))));
+  return people;
+};
 
 // ── what the model is asked ──────────────────────────────────────────────────────────────────
 interface Dim { labels: string[]; instructions: string }
@@ -241,6 +248,11 @@ export async function classify(text: string, people: People): Promise<Classified
   // and a guess under the bar is not taken over what the statistics asked for say: "economy" is a
   // bowler's. A weak guess nothing else settles keeps the model's word, and says so below.
   const only = { batter: lx.families.batting && !lx.families.bowling, bowler: lx.families.bowling && !lx.families.batting };
+  // Three or more named people are a side-by-side, never a three-way matchup: one the model is
+  // unsure of joins the side it is sure the others are on ("…, maxi, russ, kl" is all batters).
+  const sure = players.map((p) => answers[p.placeholder]).filter((a) => a && a.confidence >= THRESHOLD)
+    .map((a) => (a!.label === "bowler" ? "bowler" as const : "batter" as const));
+  const crowd = players.length >= 3 && sure.length && sure.every((s) => s === sure[0]) ? sure[0]! : null;
   const sideOf = (m: Mention) => {
     const a = answers[m.placeholder];
     // A keeper is a fielder only when the question is about fielding: "compare Dhoni, Karthik and
@@ -251,7 +263,11 @@ export async function classify(text: string, people: People): Promise<Classified
     if (a && a.confidence >= THRESHOLD) return { role: label, guessed: false };
     if (only.bowler) return { role: "bowler" as const, guessed: false };
     if (only.batter) return { role: "batter" as const, guessed: false };
-    return { role: label, guessed: label !== "batter" };
+    if (crowd) return { role: crowd, guessed: false };
+    // Nothing in the words settles it, so the record does: "thala at the death" is Dhoni batting,
+    // whatever a model unsure of him says. A bowler taken this way says so.
+    const role = BOWLS.get(people)?.has(m.id) ? "bowler" as const : "batter" as const;
+    return { role, guessed: role === "bowler" };
   };
 
   /** The object, with `taken` counted as sure. Rebuilt whole, so an accepted group gets its top-N. */
@@ -301,6 +317,12 @@ export async function classify(text: string, people: People): Promise<Classified
     // it agree. ponytail: "Kohli and Rohit combined" would want the pool; the chip's split hint
     // runs the other way for that, so add a "together" cue the day someone asks.
     if (!q.groupBy) q.groupBy = (["batter", "bowler"] as const).find((r) => (f[r]?.length ?? 0) > 1) ?? null;
+    // "Most runs each season" names nobody, so the superlative ranks people: each season's leader,
+    // not the league's total for it. The model offers the group at 0.73, under the bar.
+    const family = metric && METRICS[metric].family;
+    if (!q.groupBy && lx.bySeason && !lx.mentions.length && (family === "batting" || family === "bowling") &&
+        /\b(?:most|highest|best|lowest|fewest|least|top)\b/i.test(lx.masked))
+      q.groupBy = family === "batting" ? "batter" : "bowler";
     // One named person split one row each is one row: the group says nothing, so it goes.
     const own = q.groupBy && NAMED[q.groupBy];
     if (own && (f[own] as unknown[] | undefined)?.length === 1) q.groupBy = null;
