@@ -298,6 +298,44 @@ await wait(".chart");
 check("an example fills the text box with its question",
   (await page.$eval(".ask input", (e) => (e as HTMLInputElement).value)) === "Kohli vs Rohit strike rate over the seasons");
 
+// ── a question being read holds the answer's place instead of leaving the last answer under it ──
+// The classifier is held for two seconds. During the wait the old numbers must be gone and the
+// skeleton there; after it, the new answer and no skeleton. A chip edit answers in milliseconds
+// and must never show the skeleton at all.
+await open(base + link({ filters: { batter: [KOHLI] } }));
+const oldRuns = (await statLine()).runs!;
+await page.setRequestInterception(true);
+const slow = (r: import("puppeteer-core").HTTPRequest) =>
+  r.url().includes("classifier.dev") ? void setTimeout(() => r.continue().catch(() => {}), 2_000) : void r.continue().catch(() => {});
+page.on("request", slow);
+await page.type(".ask input", "CSK vs MI head to head");
+await page.keyboard.press("Enter");
+await new Promise((r) => setTimeout(r, 700));
+const during = await page.evaluate((old) => ({
+  skeleton: Boolean(document.querySelector(".sk")), answer: Boolean(document.querySelector(".answer")),
+  old: document.querySelector(".answer-area")!.textContent!.includes(old),
+}), oldRuns);
+check("while a question is read, a skeleton holds the answer's place and the old answer is gone",
+  during.skeleton && !during.answer && !during.old, JSON.stringify(during));
+await page.waitForFunction(() => document.querySelector(".stat h2")?.textContent?.includes("Chennai"), { timeout: 30_000 }).catch(() => {});
+await page.waitForFunction(() => !document.querySelector(".sk"), { timeout: 5_000 }).catch(() => {});
+check("then the new answer replaces it", !(await page.$(".sk")) && digits((await statLine()).matches) === "41");
+page.off("request", slow);
+await page.setRequestInterception(false);
+
+await open(base + link({ filters: { season: [2024] }, groupBy: "batter", metric: "sixes", limit: 10 }));
+await firstRow();
+await page.evaluate(() => {
+  const w = window as unknown as { sawSkeleton: boolean };
+  w.sawSkeleton = false;
+  new MutationObserver(() => { if (document.querySelector(".sk")) w.sawSkeleton = true; })
+    .observe(document.body, { childList: true, subtree: true });
+});
+await page.select('[data-chip="metric"] select', "runs");
+await page.waitForFunction(() => document.querySelector("th.sorted")?.textContent?.startsWith("runs"), { timeout: 10_000 }).catch(() => {});
+await new Promise((r) => setTimeout(r, 400));
+check("a chip edit never shows the skeleton", !(await page.evaluate(() => (window as unknown as { sawSkeleton: boolean }).sawSkeleton)));
+
 // ── two batters in one chip are pooled, say so, and can be split ─────────────────────────────
 await open(base + link({ filters: { batter: [KOHLI, ROHIT] } }));
 await wait(".hint button");

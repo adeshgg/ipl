@@ -150,6 +150,35 @@ const CHIP = {
   },
 } as const;
 
+/**
+ * Answer and skeleton trade places by crossfade: in a touch slower than out, so the new thing is
+ * never on screen under the old one for long. Opacity only, since a swap is not a gesture.
+ */
+const CROSSFADE = {
+  initial: { opacity: 0 },
+  animate: { opacity: 1, transition: { duration: 0.18, ease: [0.23, 1, 0.32, 1] } },
+  exit: { opacity: 0, transition: { duration: 0.12 } },
+} as const;
+
+/** Nineteen seasons of bars, none of them a number. Borders and spacing are the stat grid's own (ui.css). */
+const SKETCH = [35, 60, 45, 80, 55, 70, 40, 90, 65, 50, 75, 45, 85, 60, 35, 70, 55, 80, 50];
+
+/** Holds the answer's place while a question is worked out, shaped like any answer, saying nothing. */
+function Skeleton() {
+  return (
+    <motion.div className="sk" aria-hidden {...CROSSFADE}>
+      <p className="sk-meta"><i /></p>
+      <h2><i /></h2>
+      <dl>
+        {[0, 1, 2, 3, 4, 5, 6].map((n) => (
+          <div key={n} className={n === 0 ? "lead" : ""}><dt><i /></dt><dd><i /></dd></div>
+        ))}
+      </dl>
+      <div className="sk-bars">{SKETCH.map((h, n) => <i key={n} style={{ height: `${h}%` }} />)}</div>
+    </motion.div>
+  );
+}
+
 function Chip({ name, id, onRemove, children }: { name: string; id: string; onRemove: () => void; children: ReactNode }) {
   return (
     <motion.span className="chip" data-chip={id} {...CHIP}>
@@ -682,6 +711,20 @@ export function App() {
   const name: Namer = (field, id) => data[field as FilterField]?.find((o) => o.value === id)?.label;
   const busy = Boolean(asked?.reading) || pending != null;
 
+  // The answer on screen is stale while the text box is reading, and while a query is still out
+  // for the question the chips now hold — a chip edit, a link, back, a typed question that has
+  // been read. `result.q` is the question the rows answer; an empty question has no result.
+  const waiting = Boolean(db) && (Boolean(asked?.reading) || (isEmpty(q) ? result != null : result?.q !== q));
+  // A chip edit answers in milliseconds and must not flash; only a wait people can feel gets the
+  // skeleton. Until then the old answer stays, because nothing is yet in its place.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setTimeout(() => setLate(true), 150);
+    return () => { clearTimeout(t); setLate(false); };
+  }, [waiting]);
+  const hold = waiting && late;
+
   return (
     <MotionConfig reducedMotion="user">
     {/* The page is a drawing sheet: two rails bound the column, and one rule under the masthead.
@@ -809,7 +852,10 @@ export function App() {
             )}
           </div>
 
-          <section className="answer-area" aria-label="the answer">
+          <section className="answer-area" aria-label="the answer" aria-busy={hold}>
+          <AnimatePresence initial={false}>
+          {hold ? <Skeleton key="wait" /> : (
+          <motion.div key="answer" {...CROSSFADE}>
           {/* Everything the app has to admit sits in one place, above whatever it answered. */}
           {read?.error && (
             <p className="hint" role="status">
@@ -900,6 +946,9 @@ export function App() {
           {db && (result?.rows || (read && isEmpty(q))) && (
             <Report question={read?.text ?? ""} q={isEmpty(q) ? null : q} />
           )}
+          </motion.div>
+          )}
+          </AnimatePresence>
           </section>
 
           {/* ODC-BY asks for attribution wherever the data is used in public. */}

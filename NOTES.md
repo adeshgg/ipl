@@ -143,7 +143,10 @@ This should be genuinely nice to use, and that is part of why the project exists
 - **No spinners, anywhere.** Queries take 2–19ms (measured), so there is nothing to wait
   for. Transitions carry the feedback that a loading state would otherwise carry. The one real
   wait is the first-load Parquet fetch, and that gets a proper designed state rather than a
-  throbber.
+  throbber. *Amended 2026-12-11:* one exception — a skeleton that holds the answer's place (the
+  meta line, the stat grid, a row of bars; no spinner, no words) while a typed question is being
+  read or a query runs for longer than 150ms, because the owner saw the previous answer sitting
+  under the new question. Chip edits answer in milliseconds and never show it.
 - **Chips must feel physical.** They are the primary interaction surface — adding, dropping,
   editing, and correcting them is the app. This is where the animation budget goes.
 - **Keyboard-first.** The text box and the chip menu should both be fully operable without a
