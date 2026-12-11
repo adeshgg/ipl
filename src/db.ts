@@ -7,7 +7,8 @@
  * is doing, and how far along the download is, and nothing else ever has to.
  */
 import * as duckdb from "@duckdb/duckdb-wasm";
-// ?url lets Vite fingerprint and self-host the wasm and workers. No CDN, so "works offline" holds.
+// ?url lets Vite fingerprint and self-host the wasm and workers. They are the fallback: the first
+// choice is jsDelivr (see `boot`), which keeps the ~8MB off our bandwidth but is not required.
 import wasmEh from "@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url";
 import workerEh from "@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url";
 import wasmMvp from "@duckdb/duckdb-wasm/dist/duckdb-mvp.wasm?url";
@@ -54,13 +55,40 @@ export async function boot(say: (step: string) => void, loaded: (fraction: numbe
   });
   // Rejections are awaited below; this only stops one landing before then from being "unhandled".
   files.forEach((f) => f.catch(() => {}));
-  const bundle = await duckdb.selectBundle({
+  // Same feature test over both sets, so both pick the same build. getJsDelivrBundles() pins the
+  // installed package version, and the files are byte-identical to ours, so the byte counts hold.
+  const cdn = await duckdb.selectBundle(duckdb.getJsDelivrBundles());
+  const own = await duckdb.selectBundle({
     mvp: { mainModule: wasmMvp, mainWorker: workerMvp },
     eh: { mainModule: wasmEh, mainWorker: workerEh },
   });
-  const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), new Worker(bundle.mainWorker!));
-  if (bundle.mainModule !== wasmEh) total += __BOOT_BYTES__.mvp - __BOOT_BYTES__.eh;
-  await db.instantiate(bundle.mainModule, bundle.pthreadWorker, (p) => { wasm = p.bytesLoaded; report(); });
+  if (own.mainModule !== wasmEh) total += __BOOT_BYTES__.mvp - __BOOT_BYTES__.eh;
+  const start = async (bundle: duckdb.DuckDBBundle, remote: boolean) => {
+    // A browser will not build a Worker from another origin, so the CDN's goes in through a
+    // same-origin Blob that imports it.
+    const url = remote ? URL.createObjectURL(new Blob([`importScripts("${bundle.mainWorker}");`])) : bundle.mainWorker!;
+    const worker = new Worker(url);
+    try {
+      const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), worker);
+      // A worker whose script never loads says nothing back, so instantiate alone would wait forever.
+      // ponytail: a CDN that accepts the connection and then stalls still hangs the boot; add a timeout if that is seen.
+      await Promise.race([
+        db.instantiate(bundle.mainModule, bundle.pthreadWorker, (p) => { wasm = p.bytesLoaded; report(); }),
+        new Promise<never>((_, no) => worker.addEventListener("error", () => no(new Error("worker failed to load")))),
+      ]);
+      return db;
+    } catch (e) {
+      worker.terminate();
+      throw e;
+    } finally {
+      if (remote) URL.revokeObjectURL(url);
+    }
+  };
+  const db = await start(cdn, true).catch(() => {
+    wasm = 0; // the failed attempt's bytes must not count twice
+    report();
+    return start(own, false);
+  });
   await Promise.all(files);
   loaded(1);
 
