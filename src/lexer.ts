@@ -37,6 +37,15 @@ const SHORT_FORMS: Record<string, string> = {
   rabada: "Kagiso Rabada", cummins: "Pat Cummins", shami: "Mohammed Shami", siraj: "Mohammed Siraj",
   gill: "Shubman Gill", sehwag: "Virender Sehwag", tendulkar: "Sachin Tendulkar",
   gilchrist: "Adam Gilchrist",
+  // What fans call them. Only names no other word in a question can be: "sky" is Suryakumar, "ash"
+  // is left out because it is Ashwin and Ashton Turner both. "kl" is KL Rahul; the data also holds
+  // a KL Nagarkoti, whom nobody calls that.
+  sky: "Suryakumar Yadav", abd: "AB de Villiers", "mr 360": "AB de Villiers", thala: "MS Dhoni",
+  mahi: "MS Dhoni", msd: "MS Dhoni", hitman: "Rohit Sharma", jaddu: "Ravindra Jadeja",
+  bhuvi: "Bhuvneshwar Kumar", gabbar: "Shikhar Dhawan", "universe boss": "Chris Gayle",
+  maxi: "Glenn Maxwell", russ: "Andre Russell", yuzi: "Yuzvendra Chahal", kl: "KL Rahul",
+  dk: "Dinesh Karthik", jos: "Jos Buttler", "king kohli": "Virat Kohli", chiku: "Virat Kohli",
+  nkr: "Nitish Kumar Reddy", stokesy: "Ben Stokes", hettie: "Shimron Hetmyer",
 };
 
 /**
@@ -142,6 +151,18 @@ export interface Masked { masked: string; mentions: Mention[] }
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
+ * A franchise just after "against" or "vs" is the side played against. Except that "Pant for DC vs
+ * LSG" and "Samson for CSK 2023 vs RR 2025" put two sides he played FOR on either side of the vs:
+ * a team already introduced by "for" makes the next one his too.
+ */
+function sideOf(question: string, h: { start: number }, earlier: { start: number; end: number; kind: string }[]) {
+  if (!/\b(?:against|vs\.?|v|versus|facing|playing)\s+(?:the\s+)?$/i.test(question.slice(0, h.start))) return "team";
+  const p = earlier.filter((e) => e.kind === "franchise").at(-1);
+  const forP = p && /\bfor\s+(?:the\s+)?$/i.test(question.slice(0, p.start));
+  return forP && /^[\s\d,]*(?:vs\.?|versus|v)\s+(?:the\s+)?$/i.test(question.slice(p.end, h.start)) ? "team" : "opponent";
+}
+
+/**
  * Replace every recognised player/franchise mention with a positional placeholder.
  *
  * Two passes, because numbering must follow the SENTENCE, not the match order: "Compare Raina and
@@ -176,12 +197,10 @@ export function maskEntities(question: string, people: People): Masked {
   hits.sort((a, b) => a.start - b.start);
   const counters = { player: 0, franchise: 0, venue: 0 };
   const tag = { player: "PLAYER", franchise: "TEAM", venue: "VENUE" } as const;
-  const mentions: Mention[] = hits.map((h) => ({
+  const mentions: Mention[] = hits.map((h, i) => ({
     text: h.text, canonical: h.canonical, id: h.id, kind: h.kind,
     placeholder: `<${tag[h.kind]}_${++counters[h.kind]}>`,
-    ...(h.kind === "franchise" && {
-      side: /\b(?:against|vs\.?|v|versus|facing|playing)\s+(?:the\s+)?$/i.test(question.slice(0, h.start)) ? "opponent" : "team",
-    }),
+    ...(h.kind === "franchise" && { side: sideOf(question, h, hits.slice(0, i)) }),
   }));
 
   let masked = question;
@@ -229,12 +248,15 @@ export function nearMisses(masked: string, people: People): { word: string; cano
  * The playoffs, the final, or the league stage. "Final over" and "final five overs" are overs, not
  * a stage, and the over and phase readers own them.
  */
+const stagesIn = (l: string) => ({
+  final: /\bfinals?\b(?!\s+(?:over|overs|ball|balls|\d|two|three|four|five|six|ten))/.test(l),
+  playoffs: /\bplay[\s-]?offs?\b|\bknock[\s-]?outs?\b|\bqualifiers?\b|\beliminators?\b/.test(l),
+  league: /\bleague (?:stage|games?|matches|phase)\b|\bgroup stage\b/.test(l),
+});
+// The playoffs include the final, so naming both is the playoffs: "the playoffs and the final".
 export function extractStage(q: string): "league" | "playoffs" | "final" | null {
-  const l = q.toLowerCase();
-  if (/\bfinals?\b(?!\s+(?:over|overs|ball|balls|\d|two|three|four|five|six|ten))/.test(l)) return "final";
-  if (/\bplay[\s-]?offs?\b|\bknock[\s-]?outs?\b|\bqualifiers?\b|\beliminators?\b/.test(l)) return "playoffs";
-  if (/\bleague (?:stage|games?|matches|phase)\b|\bgroup stage\b/.test(l)) return "league";
-  return null;
+  const s = stagesIn(q.toLowerCase());
+  return s.playoffs ? "playoffs" : s.final ? "final" : s.league ? "league" : null;
 }
 
 // ── Numeric extraction ───────────────────────────────────────────────────────
@@ -245,7 +267,9 @@ const clampSeason = (y: number) => Math.min(Math.max(y, EARLIEST_SEASON), LATEST
 export function extractSeasons(q: string): number[] | null {
   const l = q.toLowerCase();
 
-  const between = l.match(/\bbetween\s+(20\d{2})\s+(?:and|to|-|–)\s+(20\d{2})\b/);
+  // "2022 to 2026" is a range without a "between"; "2022 and 2026" is not, and "2020 and 2024" are two.
+  const between = l.match(/\bbetween\s+(20\d{2})\s*(?:and|to|-|–)\s*(20\d{2})\b/) ??
+                  l.match(/\b(20\d{2})\s*(?:to|-|–|through|thru|till|until)\s*(20\d{2})\b/);
   if (between) {
     const a = clampSeason(Number(between[1])), b = clampSeason(Number(between[2]));
     return range(Math.min(a, b), Math.max(a, b));
@@ -268,22 +292,25 @@ export function extractSeasons(q: string): number[] | null {
 }
 
 /** Phrases that name a PHASE rather than a literal over window. Checked before `extractOverRange`. */
-export function extractPhase(q: string): Phase | null {
+export function extractPhases(q: string): Phase[] {
   const l = q.toLowerCase();
-  if (/\bpower[\s-]?play\b|\bpp\b|\bfirst\s+(six|6)\s+overs\b|\bfirst\s+6\b/.test(l)) return "powerplay";
-  // Bare "death": nothing else in a cricket question is called that, and "at death" was reported
-  // coming back as all 20 overs. "middle" alone is not a phase — "middle order" is a position.
-  if (/\bdeath\b|\bslog\s+overs\b|\b(last|final)\s+(five|5)\s+overs\b/.test(l)) return "death";
-  if (/\bmiddle\s+(overs?|phase)\b/.test(l)) return "middle";
-  return null;
+  return ([
+    ["powerplay", /\bpower[\s-]?play\b|\bpp\b|\bfirst\s+(six|6)\s+overs\b|\bfirst\s+6\b/],
+    ["middle", /\bmiddle\s+(overs?|phase)\b/],
+    // Bare "death": nothing else in a cricket question is called that, and "at death" was reported
+    // coming back as all 20 overs. "middle" alone is not a phase — "middle order" is a position.
+    ["death", /\bdeath\b|\bslog\s+overs\b|\b(last|final)\s+(five|5)\s+overs\b/],
+  ] as const).filter(([, re]) => re.test(l)).map(([p]) => p);
 }
+/** One phase is a filter. Two ("powerplay vs death") are a split, which `extractPhases` reports. */
+export const extractPhase = (q: string): Phase | null => { const p = extractPhases(q); return p.length === 1 ? p[0]! : null; };
 
 const ORDINAL_OVER = /\b(\d{1,2})(?:st|nd|rd|th)\s+over\b/;
 
 /** A literal 1-based inclusive over window, or null when the question names a phase instead. */
 export function extractOverRange(q: string): [number, number] | null {
   const l = q.toLowerCase();
-  if (extractPhase(l)) return null;
+  if (extractPhases(l).length) return null;
 
   const span = l.match(/\bovers?\s+(\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\b/);
   if (span) {
@@ -354,7 +381,9 @@ export function extractLimit(q: string): number | null {
  * between the preposition and "seasons".
  */
 export const extractBySeason = (q: string): boolean =>
-  /\b(?:season[\s-]by[\s-]season|year[\s-](?:by|on)[\s-]year|(?:season|year)[\s-]?wise|(?:by|per|each|every|across|over the|through the|across the) (?:seasons?|years?)|over time)\b/i.test(q);
+  /\b(?:season[\s-]by[\s-]season|year[\s-](?:by|on)[\s-]year|(?:season|year)[\s-]?wise|(?:by|per|each|every|across|over the|through the|across the) (?:seasons?|years?)|over time)\b/i.test(q) ||
+  // "2024 vs 2025 vs 2026" sets seasons against each other: a row each, not one pooled figure.
+  /\b20\d{2}\b[^.?]{0,25}?\b(?:vs\.?|versus|or)\b[^.?]{0,25}?\b20\d{2}\b/i.test(q);
 
 /**
  * A superlative that ranks people of one role — "the best bowler", "toughest ballers", "which
@@ -370,6 +399,91 @@ export const extractRanked = (q: string): "batter" | "bowler" | null => {
 /** "Figures" is a bowler's spell, wickets then runs: "best figures", "best bowling figures". */
 export const extractFigures = (q: string): boolean => /\bfigures\b/i.test(q);
 
+// ── Splits: two values of what is one value in a filter ───────────────────────────────────────
+// A filter holds one phase, one innings, one kind of bowler. "Powerplay vs death" names two, and
+// keeping the first is a number that answers half a question; so the lexer owns the cue and the
+// query splits on the attribute instead, as it does for "spin or pace".
+const KIND = String.raw`(?:spin(?:ners?)?|pace(?:rs?)?|fast(?:\s+bowlers?)?|quicks?|seam(?:ers?)?)`;
+const KINDS = new RegExp(String.raw`\b(${KIND})\s*(?:vs\.?|versus|v|or|and|/|,)\s*(${KIND})\b`);
+/** "Spin vs pace", "pace or spin", "against spin and pace": both kinds named, so each gets a row. */
+export const extractKindSplit = (q: string): boolean => {
+  const m = q.toLowerCase().match(KINDS);
+  return Boolean(m) && /^spin/.test(m![1]!) !== /^spin/.test(m![2]!);
+};
+/** "Chasing vs batting first": both sides of the toss's consequence, one row each. */
+export const extractInningsSplit = (q: string): boolean => {
+  const l = q.toLowerCase();
+  return /\bchas(?:e|es|ed|ing)\b|\bbat(?:s|ted|ting)?\s+second\b|\bsecond\s+innings\b/.test(l) &&
+         /\bbat(?:s|ted|ting)?\s+first\b|\bsetting\s+(?:a\s+)?(?:target|total)\b|\bdefend(?:s|ed|ing)?\b|\bfirst\s+innings\b/.test(l);
+};
+/**
+ * "Most sixes in a season", "highest strike rate in a single IPL season": the best player-seasons
+ * of all, which is not each season's leader (`bySeason`) nor a career board.
+ */
+export const extractSeasonRecord = (q: string): boolean =>
+  /\b(?:in|during)\s+(?:a|an|one|any)\s+(?:single\s+)?(?:ipl\s+)?season\b|\bsingle[\s-](?:ipl\s+)?season\b/i.test(q);
+/** "Which venue has...": a ranking of grounds, which no group here can draw. */
+const extractVenueRank = (q: string): boolean =>
+  /\b(?:which|what|best|worst|highest|lowest|top\s*\d*)\s+(?:venues?|grounds?|stadiums?)\b/i.test(q);
+/** "Sixes per ball" and "balls per six" are one statistic, and the model reads neither. */
+export const extractSixRate = (q: string): boolean =>
+  /\bsixes\s+per\s+ball\b|\bballs?\s+per\s+six(?:es)?\b|\bballs?\s+(?:for|to)\s+(?:a\s+)?six\b/i.test(q);
+
+/**
+ * What a question says that no query can hold, so that answering it would be answering something
+ * else. Each is a reason to decline out loud rather than a filter to keep one half of.
+ */
+export function conflicts(q: string): string[] {
+  const l = q.toLowerCase(), out: string[] = [];
+  const s = stagesIn(l);
+  if (s.league && (s.playoffs || s.final))
+    out.push("League games and the playoffs are two stages, and a question can name only one.");
+  // A batting slot is one filter. Two of them ("opening vs in the middle order") cannot both hold,
+  // and a band the data does not define ("middle order") is not a number to guess.
+  const slots = new Set<string>();
+  if (/\bopen(?:er|ers|ing)\b/.test(l)) slots.add("opener");
+  for (const m of l.matchAll(/\b(?:no\.?|number|position|batting at)\s*(\d{1,2})\b/g)) slots.add(m[1]!);
+  const band = l.match(/\b(?:top|middle|lower)[\s-]order\b|\bfinishers?\b/)?.[0];
+  if (band) out.push(`“${band}” is not a batting position the data defines. Say a number, such as number 5, or openers.`);
+  else if (slots.size > 1) out.push("Two batting positions cannot be compared yet. Ask about one at a time.");
+  // "wickets, economy, powerplay wickets": the powerplay belongs to one stat, and a query has one phase.
+  const STAT = String.raw`(?:wickets?|economy|runs|sixes|fours|strike rate|average|dot balls?|boundaries)`;
+  if (new RegExp(String.raw`\b${STAT}\b[^.?]*?(?:,|\band\b)\s*(?:the\s+)?(?:power[\s-]?play|death|middle(?:\s+overs?)?)\s+(?:overs?\s+)?${STAT}\b`).test(l))
+    out.push("A phase in front of one stat among several would apply to all of them. Ask the phase on its own.");
+  return out;
+}
+
+/** Which tables a question's statistics come from. Batting and bowling figures are separate bundles. */
+export function statFamilies(q: string) {
+  // "Runs conceded" and "bowling strike rate" are bowling words with batting words inside them.
+  const l = q.toLowerCase().replace(/\bruns\s+conceded\b|\bbowling\s+(?:strike rate|average)\b/g, " wickets ");
+  return {
+    batting: /\b(?:runs|sixes|fours|boundaries|strike rate|balls faced|centuries|fifties|hundreds|ducks|batting average)\b/.test(l),
+    bowling: /\b(?:wickets?|economy|maidens|five[\s-]?fors?|dot balls)\b/.test(l),
+  };
+}
+
+/**
+ * Words either side of a vs/or that sit next to a player and are not one: "abd vs gayle" with the
+ * nickname unknown quietly became Gayle alone. Anything a person says after "vs" that is not a name
+ * is one of these, so the list is the vocabulary that can follow a player and a "vs".
+ */
+const NOT_A_RIVAL = new Set((
+  "the a an in at on for of to when while with without against spin spinner spinners pace pacer pacers " +
+  "fast quick quicks seam seamer seamers bowl bowler bowlers bowling bat batter batters batsman batsmen " +
+  "batting left right lefty lefties righty righties leg off wrist finger orthodox chinaman overseas indian " +
+  "indians chasing chase first second powerplay death middle opening openers opener playoffs final finals " +
+  "league home away field fielding win lose won lost loss best worst better worse more less most least " +
+  "high highest low lowest all any each every this last that these those").split(" "));
+export function unknownRival(masked: string): string | null {
+  const t = masked.replace(/<[A-Z]+_\d+>/g, "#").toLowerCase();
+  for (const m of t.matchAll(/([a-z][a-z'-]*)\s+(?:vs\.?|versus|v|or)\s+#|#\s+(?:vs\.?|versus|v|or)\s+([a-z][a-z'-]*)/g)) {
+    const word = (m[1] ?? m[2])!.replace(/-+$/, "");
+    if (!NOT_A_RIVAL.has(word.split("-")[0]!) && word.length > 1) return word;
+  }
+  return null;
+}
+
 export interface LexResult {
   masked: string;
   mentions: Mention[];
@@ -383,6 +497,17 @@ export interface LexResult {
   ranked: "batter" | "bowler" | null;
   stage: "league" | "playoffs" | "final" | null;
   figures: boolean;
+  /** Two phases named, so the answer splits on phase and no phase filters. */
+  phaseSplit: boolean;
+  inningsSplit: boolean;
+  kindSplit: boolean;
+  seasonRecord: boolean;
+  sixRate: boolean;
+  /** Reasons to decline, in words. */
+  conflicts: string[];
+  families: { batting: boolean; bowling: boolean };
+  /** A word beside a player and a "vs" that is nobody. */
+  rival: string | null;
 }
 
 export function lex(question: string, people: People): LexResult {
@@ -399,5 +524,15 @@ export function lex(question: string, people: People): LexResult {
     ranked: extractRanked(question),
     stage: extractStage(question),
     figures: extractFigures(question),
+    phaseSplit: extractPhases(question).length > 1,
+    inningsSplit: extractInningsSplit(question),
+    kindSplit: extractKindSplit(question),
+    seasonRecord: extractSeasonRecord(question),
+    sixRate: extractSixRate(question),
+    conflicts: [...conflicts(question),
+      ...(extractVenueRank(question) && !mentions.some((m) => m.kind === "venue")
+        ? ["Ranking grounds is not supported yet, and a league-wide number would answer a different question."] : [])],
+    families: statFamilies(question),
+    rival: unknownRival(masked),
   };
 }

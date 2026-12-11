@@ -5,9 +5,10 @@
  * returns the same number after going through duckdb-wasm, React and the URL — which is the part
  * no amount of type-checking can tell you, and the part that was shipped unverified once already.
  *
- * It drives the Chrome that is already installed (CHROME_PATH overrides), so there is no second
- * browser to download.
+ * It drives the Chrome that is already installed (CHROME_PATH overrides), so there is no
+ * second browser to download. SMOKE_PORT moves the preview server off 4173.
  */
+import { existsSync } from "node:fs";
 import { preview } from "vite";
 import puppeteer from "puppeteer-core";
 import type { Query } from "./query";
@@ -23,9 +24,10 @@ const check = (label: string, ok: boolean, detail = "") => {
   console.log(`${ok ? "ok  " : "FAIL"}  ${label}${detail && !ok ? `  (${detail})` : ""}`);
 };
 
-const server = await preview({ preview: { port: 4173, strictPort: true } });
+const server = await preview({ preview: { port: Number(process.env.SMOKE_PORT ?? 4173), strictPort: true } });
 const base = server.resolvedUrls!.local[0]!;
-const browser = await puppeteer.launch({ executablePath: CHROME, headless: true });
+// ponytail: --no-sandbox only on CI, where the runner is a throwaway container; locally Chrome keeps its sandbox.
+const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: process.env.CI ? ["--no-sandbox"] : [] });
 const page = await browser.newPage();
 const errors: string[] = [];
 page.on("pageerror", (e) => errors.push(String((e as Error).message ?? e)));
@@ -249,7 +251,7 @@ await page.evaluate(() => { (window as unknown as { alive: boolean }).alive = tr
 await page.click(".brand");
 await wait(".empty");
 check("the logo clears the question without reloading",
-  await page.evaluate(() => (window as unknown as { alive?: boolean }).alive === true && location.hash === ""));
+  await page.evaluate(() => (window as unknown as { alive?: boolean }).alive === true && location.href === location.origin + "/"));
 const before = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 await page.click(".theme");
 await page.waitForFunction((b) => getComputedStyle(document.body).backgroundColor !== b, { timeout: 5_000 }, before).catch(() => {});
@@ -296,13 +298,53 @@ await wait(".chart");
 check("an example fills the text box with its question",
   (await page.$eval(".ask input", (e) => (e as HTMLInputElement).value)) === "Kohli vs Rohit strike rate over the seasons");
 
+// ── a question being read holds the answer's place instead of leaving the last answer under it ──
+// The classifier is held for two seconds. During the wait the old numbers must be gone and the
+// skeleton there; after it, the new answer and no skeleton. A chip edit answers in milliseconds
+// and must never show the skeleton at all.
+await open(base + link({ filters: { batter: [KOHLI] } }));
+const oldRuns = (await statLine()).runs!;
+await page.setRequestInterception(true);
+const slow = (r: import("puppeteer-core").HTTPRequest) =>
+  r.url().includes("classifier.dev") ? void setTimeout(() => r.continue().catch(() => {}), 2_000) : void r.continue().catch(() => {});
+page.on("request", slow);
+await page.type(".ask input", "CSK vs MI head to head");
+await page.keyboard.press("Enter");
+await new Promise((r) => setTimeout(r, 700));
+const during = await page.evaluate((old) => ({
+  skeleton: Boolean(document.querySelector(".sk")), answer: Boolean(document.querySelector(".answer")),
+  old: document.querySelector(".answer-area")!.textContent!.includes(old),
+}), oldRuns);
+check("while a question is read, a skeleton holds the answer's place and the old answer is gone",
+  during.skeleton && !during.answer && !during.old, JSON.stringify(during));
+await page.waitForFunction(() => document.querySelector(".stat h2")?.textContent?.includes("Chennai"), { timeout: 30_000 }).catch(() => {});
+await page.waitForFunction(() => !document.querySelector(".sk"), { timeout: 5_000 }).catch(() => {});
+check("then the new answer replaces it", !(await page.$(".sk")) && digits((await statLine()).matches) === "41");
+page.off("request", slow);
+await page.setRequestInterception(false);
+
+await open(base + link({ filters: { season: [2024] }, groupBy: "batter", metric: "sixes", limit: 10 }));
+await firstRow();
+await page.evaluate(() => {
+  const w = window as unknown as { sawSkeleton: boolean };
+  w.sawSkeleton = false;
+  new MutationObserver(() => { if (document.querySelector(".sk")) w.sawSkeleton = true; })
+    .observe(document.body, { childList: true, subtree: true });
+});
+await page.select('[data-chip="metric"] select', "runs");
+await page.waitForFunction(() => document.querySelector("th.sorted")?.textContent?.startsWith("runs"), { timeout: 10_000 }).catch(() => {});
+await new Promise((r) => setTimeout(r, 400));
+check("a chip edit never shows the skeleton", !(await page.evaluate(() => (window as unknown as { sawSkeleton: boolean }).sawSkeleton)));
+
 // ── two batters in one chip are pooled, say so, and can be split ─────────────────────────────
 await open(base + link({ filters: { batter: [KOHLI, ROHIT] } }));
 await wait(".hint button");
 await wait(".answer");
 check("a pooled chip admits it", (await page.$eval(".hint", (e) => e.textContent!)).includes("added together"));
 const pooledFirst = Boolean(await page.$(".stat"));
-await page.click(".hint button");
+// A DOM click, not a mouse one: on a slow runner the chips above are still animating in, the hint
+// moves under the pointer, and the click lands beside the button (failed in CI once, 2026-12-11).
+await page.$eval(".hint button", (b) => (b as HTMLButtonElement).click());
 await page.waitForFunction(() => document.querySelectorAll(".versus thead th[data-s]").length === 2, { timeout: 30_000 })
   .catch(() => {});
 const after = await page.$$eval(".versus thead th[data-s]", (r) => r.length);
@@ -313,6 +355,56 @@ await open(base + link({ filters: { batter: [KOHLI] } }));
 await wait(".report button");
 await page.click(".report button");
 check("an answer can be reported", Boolean(await page.$(".report.open input")));
+
+// ── sharing: an answer can be shared, and what is posted says only what the rows say ─────────
+// A desktop without a share sheet copies the link. Headless Chrome may have one, so take it away.
+await browser.defaultBrowserContext().overridePermissions(new URL(base).origin, ["clipboard-read", "clipboard-write", "clipboard-sanitized-write"]);
+await page.evaluateOnNewDocument(() => Object.defineProperty(Navigator.prototype, "share", { value: undefined }));
+const BUMRAH = "462411b3";
+await open(base + link({ filters: { batter: [KOHLI], bowler: [BUMRAH] } }));
+await wait(".share button.act");
+check("the share button renders on an answer", Boolean(await page.$(".share button.act")));
+await page.click(".share button.act");
+await page.waitForFunction(() => document.querySelector(".share [role=status]")?.textContent === "Link copied", { timeout: 5_000 }).catch(() => {});
+const copied = await page.evaluate(() => navigator.clipboard.readText().then((t) => t === location.href && t.includes("?batter=")));
+check("with no share sheet, Share copies the link and says so",
+  copied && (await page.$eval(".share [role=status]", (e) => e.textContent)) === "Link copied");
+const intent = new URL(await page.$eval(".share a.act", (a) => (a as HTMLAnchorElement).href));
+const where = await page.evaluate(() => location.href);
+check("Post on X carries the verdict and the encoded link",
+  intent.origin + intent.pathname === "https://x.com/intent/post" && intent.searchParams.get("url") === where &&
+  intent.searchParams.get("text") === "Virat Kohli vs Jasprit Bumrah: 159 runs, 108 balls faced, 5 dismissals, strike rate 147.22. Reviewed on Fan DRS" &&
+  (await page.$eval(".share a.act", (a) => a.getAttribute("target"))) === "_blank", intent.search);
+// The address is short and readable: an old hash link opens and is rewritten to it, a new one opens
+// on the same answer, and a name nobody has declines rather than being dropped.
+const SHORT = base + "?batter=virat-kohli&bowler=jasprit-bumrah";
+check("the link is the short form, and Post on X carries it", where === SHORT && intent.searchParams.get("url") === SHORT, where);
+await open(SHORT);
+const named = await statLine();
+check("a link that names players opens their answer", digits(named.runs) === "159" && digits(named["balls faced"]) === "108", JSON.stringify(named));
+await open(base + "?batter=virat-kolhi&bowler=jasprit-bumrah");
+await wait(".decline");
+check("a name nobody has declines, naming it",
+  (await page.$eval(".decline", (e) => e.textContent!)).includes("virat-kolhi") && !(await page.$(".stat")));
+// A ranked list names its first row, with the number that row shows.
+await open(base + link({ groupBy: "batter", metric: "sixes", limit: 10 }));
+const gayle = await firstRow();
+await wait(".share a.act");
+const said = new URL(await page.$eval(".share a.act", (a) => (a as HTMLAnchorElement).href)).searchParams.get("text");
+check("a leaderboard's post names its leader and his number",
+  said === `Most sixes in the IPL: Chris Gayle, ${gayle.sixes}. Reviewed on Fan DRS`, `${said} / ${gayle.sixes}`);
+// A chart has no sentence worth the name, so it posts no number at all.
+await open(base + link({ filters: { batter: [KOHLI] }, bySeason: true }));
+await wait(".share a.act");
+check("a chart's post carries no number it cannot stand behind",
+  !/\d/.test(new URL(await page.$eval(".share a.act", (a) => (a as HTMLAnchorElement).href)).searchParams.get("text")!));
+
+// ── the link preview, in the page and in the files ───────────────────────────────────────────
+const meta = (sel: string) => page.$eval(sel, (e) => e.getAttribute("content")).catch(() => null);
+check("the page has its link-preview tags",
+  (await meta('meta[property="og:image"]')) === "https://fan-drs.adeshgg.in/og.png" &&
+  (await meta('meta[name="twitter:card"]')) === "summary_large_image" &&
+  existsSync("public/og.png") && existsSync("public/robots.txt") && existsSync("public/sitemap.xml"));
 
 check("no console errors", errors.length === 0, errors.join(" | "));
 

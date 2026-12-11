@@ -85,7 +85,7 @@ export const bundleOf = (q: Query): MetricId[] => {
 };
 
 /** Every group key that is a list of people or innings to rank, and the filter naming its ids. */
-const listOf = (q: Query) => {
+export const listOf = (q: Query) => {
   const g = q.groupBy ? GROUP_BY[q.groupBy] : null;
   if (!g || !("list" in g)) return null;
   const own = "own" in g ? (q.filters as Filters)[g.own]?.length : 0;
@@ -117,12 +117,12 @@ export const opponentsOf = (q: Query): boolean => {
  *     the best bowler against Kohli is the one Kohli scored slowest off.
  *   - A rate needs a floor, or one dot ball makes a bowler Kohli's toughest opponent at 0.00:
  *     10 balls for a matchup, 60 (ten overs) for an open leaderboard.
- *   - A leaderboard is capped at ten rows; each season's, at its leader.
+ *   - A ranked leaderboard is capped at ten rows; each season's, at its leader.
  */
 export const settle = (q: Query): Query => {
   const out = { ...q };
   const leaderboard = listOf(out);
-  const players = out.groupBy === "batter" || out.groupBy === "bowler" || out.groupBy === "player_innings";
+  const players = out.groupBy === "batter" || out.groupBy === "bowler" || out.groupBy === "player_innings" || out.groupBy === "player_season";
   if (opponentsOf(out) && !out.metric) {
     out.metric = "strike_rate";
     out.dir = out.groupBy === "bowler" ? "asc" : null;
@@ -134,7 +134,9 @@ export const settle = (q: Query): Query => {
   // One innings is a smaller sample than a career, so its floor is a matchup's.
   if (leaderboard && players && out.metric && "rate" in METRICS[out.metric] && METRICS[out.metric].grain === "deliveries" && !out.having)
     out.having = { metric: qualifierFor(out), min: opponentsOf(out) || out.groupBy === "player_innings" ? 10 : 60 };
-  if (leaderboard && out.limit == null) out.limit = out.bySeason ? 1 : 10;
+  // Only a ranked list is capped: ten rows of a list with no statistic would be an arbitrary ten that
+  // looks like a top ten. Unranked it stays whole, and the text box declines it (classify.ts).
+  if (leaderboard && out.metric && out.limit == null) out.limit = out.bySeason ? 1 : 10;
   return out;
 };
 
@@ -197,7 +199,8 @@ export function compile(q: Query): string {
 
   // ── SELECT and GROUP BY ────────────────────────────────────────────────────────────────────
   const g = q.groupBy ? GROUP_BY[q.groupBy] : null;
-  const season = q.bySeason ? col("season") : null;
+  // A player-season is already keyed by season, so the chip adds nothing and must not repeat the key.
+  const season = q.bySeason && q.groupBy !== "player_season" ? col("season") : null;
   const keys = [...(g ? g.column.split(", ").map(col) : []), ...(season ? [season] : [])];
   // A row keyed by an unknown attribute is not one of the answers the question asked for, and
   // filtering on that same column already drops those rows — 114 balls of 295,557 have no
@@ -220,7 +223,8 @@ export function compile(q: Query): string {
   // By ordinal, not by alias: a metric can share its name with a column at this grain. Rows level
   // on the metric break by name, else by key, so a LIMIT keeps the same tenth row every run.
   // Season by season reads in season order, and each season's rows rank within it.
-  const tie = g?.label ? String(keys.length + 1) : keys.map((_, i) => i + 1).join(", ");
+  // A season record's tie falls to the key too: Gayle's 2012 and 2013 are one name.
+  const tie = g?.label ? [keys.length + 1, ...keys.map((_, i) => i + 1)].join(", ") : keys.map((_, i) => i + 1).join(", ");
   const dir = q.metric ? `${q.dir ?? naturalDir(q.metric)} NULLS LAST` : "";
   // Level on wickets, fewer runs conceded ranks higher: a bowler's figures read 6/12 above 6/14.
   const then = q.metric && (METRICS[q.metric] as { then?: MetricId }).then;

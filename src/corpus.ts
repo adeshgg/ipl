@@ -16,13 +16,14 @@
  */
 import { DuckDBInstance } from "@duckdb/node-api";
 import { CASES, CATEGORIES, byCategory } from "./cases";
-import { PEOPLE_SQL, peopleFrom } from "./classify";
+import { PEOPLE_SQL, classify, peopleFrom } from "./classify";
 import { lex, nearMisses } from "./lexer";
 import {
   FILTER_FIELDS, GROUP_BY, METRICS, naturalDir, grainOf,
-  type FilterField, type GroupBy, type MetricId,
+  type FilterField, type GroupBy, type MetricId, type Query,
 } from "./query";
 import { settle } from "./sql";
+import { OPTION_SQL, fromSearch, optionsFrom, toSearch } from "./link";
 
 const problems: string[] = [];
 const fail = (id: string, msg: string) => problems.push(`${id}: ${msg}`);
@@ -71,7 +72,8 @@ for (const cs of CASES) {
 
 // ── The lexer: what it owns, it must get exactly right ───────────────────────────────────────
 const conn = await (await DuckDBInstance.create(":memory:")).connect();
-await conn.run(`CREATE VIEW innings_player AS SELECT * FROM read_parquet('public/data/innings_player.parquet')`);
+for (const t of ["deliveries", "innings_player"])
+  await conn.run(`CREATE VIEW ${t} AS SELECT * FROM read_parquet('public/data/${t}.parquet')`);
 const people = peopleFrom(await (await conn.run(PEOPLE_SQL)).getRowObjects());
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const sorted = (xs: string[] | undefined) => (xs?.length ? [...xs].sort() : null);
@@ -95,6 +97,15 @@ for (const cs of CASES) {
     "season by season": [lx.bySeason, q.bySeason ?? false],
   };
   // Unsaid, a top-N is ten, or each season's leader; only a leaderboard applies it.
+  // The splits the lexer owns: the words say it, and the label's group says the same.
+  got["phase split"] = [lx.phaseSplit, q.groupBy === "phase"];
+  got["innings split"] = [lx.inningsSplit, q.groupBy === "innings"];
+  got["kind split"] = [lx.kindSplit, q.groupBy === "bowler_kind"];
+  got["season record"] = [lx.seasonRecord, q.groupBy === "player_season"];
+  got["sixes per ball"] = [lx.sixRate, q.metric === "balls_per_six"];
+  // Nothing in a question the vocabulary holds may read as a conflict or as a word that is nobody.
+  got.conflicts = [lx.conflicts, []];
+  got["unknown rival"] = [lx.rival, null];
   if (q.limit != null) got.top = [lx.limit ?? (q.bySeason ? 1 : 10), q.limit];
   // A superlative on a role, when the lexer hears one, must be the role the rows are.
   if (lx.ranked) got["ranked role"] = [lx.ranked, q.groupBy];
@@ -103,6 +114,67 @@ for (const cs of CASES) {
   for (const [k, [a, b]] of wrong) fail(cs.id, `the lexer read ${k} as ${JSON.stringify(a ?? null)}, labelled ${JSON.stringify(b ?? null)}`);
   if (!wrong.length) lexed++;
 }
+
+// A question marked `conflict` is one the lexer refuses on its own, before any model is asked.
+for (const cs of CASES)
+  if (cs.conflict && !lex(cs.q, people).conflicts.length) fail(cs.id, "the lexer found nothing to decline");
+
+// The text box with no network: `classify` falls back to the lexer's half, which is enough to check
+// everything the lexer owns — the splits, what it declines, what it says beside an answer.
+globalThis.fetch = () => Promise.reject(new Error("offline"));
+const said = async (text: string) => classify(text, people);
+const offline: [string, (c: Awaited<ReturnType<typeof said>>) => unknown][] = [
+  ["Pant strike rate for DC vs LSG", (c) => c.query.groupBy === "team" && c.query.filters.team?.length === 2 && c.notes.length === 1],
+  ["Starc economy in the powerplay vs death", (c) => c.query.groupBy === "phase" && !c.query.filters.phase],
+  ["Kohli strike rate chasing vs batting first", (c) => c.query.groupBy === "innings" && !c.query.filters.innings],
+  ["Kohli strike rate against spin vs pace", (c) => c.query.groupBy === "bowler_kind" && c.query.filters.batter?.length === 1],
+  ["Kohli or Rohit sixes per ball", (c) => c.query.metric === "balls_per_six"],
+  ["MI wins at Chepauk vs Wankhede", (c) => c.declined?.tries?.length === 2 && !c.query.groupBy],
+  ["Kohli runs in a season", (c) => c.declined?.text.startsWith("That asks for a list") === true],
+  ["Kohli vs zxqvb", (c) => c.notes.some((n) => n.text.includes("zxqvb"))],
+  ["most for MI in a season", (c) => c.declined?.text.startsWith("That asks for a list") === true],
+  ["Stokes runs, wickets, strike rate, economy", (c) => c.notes.length === 1 && c.notes[0]!.tries?.length === 1],
+  ["Kohli sixes per ball chasing vs batting first in a season", (c) => c.declined?.text.includes("two comparisons") === true],
+  ["Kohli strike rate", (c) => !c.notes.length && !c.declined],
+];
+for (const [text, ok] of offline) if (!ok(await said(text))) fail(text, "the text box did not decide this on the lexer alone as expected");
+
+// ── The address: every question, and every name in the vocabulary, survives the URL ──────────
+// The same lists the chips offer are what a link's names are read against. Optional fields that
+// are null, false or absent are the same question, so they compare as one.
+const names = optionsFrom(await (await conn.run(OPTION_SQL)).getRowObjects());
+const shape = (q: Query) => JSON.stringify({
+  filters: q.filters, groupBy: q.groupBy ?? null, metric: q.metric ?? null,
+  bySeason: q.bySeason || undefined, dir: q.dir ?? undefined, having: q.having ?? undefined, limit: q.limit ?? undefined,
+});
+const roundTrips = (id: string, q: Query) => {
+  const url = toSearch(q, names);
+  const back = fromSearch(url, names);
+  if (back.bad || shape(back.q) !== shape(q)) fail(id, `does not survive its URL ${url}: ${back.bad ?? JSON.stringify(back.q)}`);
+  return url.length;
+};
+let longest = 0;
+for (const cs of CASES) if (cs.expect) longest = Math.max(longest, roundTrips(cs.id, cs.expect));
+// Everyone, every ground, nationality and franchise at once, so a name two of them share would show;
+// then each group and each stat, with a qualifier on it.
+const every = (f: "fielder" | "venue" | "batter_nat" | "team") => names[f]!.map((o) => o.value as string);
+roundTrips("every person", { filters: { batter: every("fielder"), bowler: every("fielder").reverse() }, groupBy: null, metric: null });
+roundTrips("every ground, nationality and team", {
+  filters: { venue: every("venue"), team: every("team"), opponent: every("team").reverse(), season: [2008, 2009, 2010, 2012, 2014, 2015, 2016, 2017, 2018, 2020, 2021, 2022, 2023] }, groupBy: null, metric: null });
+for (const n of every("batter_nat")) roundTrips(n, { filters: { batter_nat: n }, groupBy: null, metric: null });
+for (const g of Object.keys(GROUP_BY)) roundTrips(g, { filters: {}, groupBy: g as GroupBy, metric: null, bySeason: true });
+for (const m of Object.keys(METRICS))
+  roundTrips(m, { filters: { over: [19, 19] }, groupBy: null, metric: m as MetricId, dir: "asc", having: { metric: m as MetricId, min: 1.5 }, limit: 3 });
+// A link that names nobody, two people, or something that is not a filter must decline, never drop.
+const twins = { fielder: [{ value: "a1", label: "Jo Smith" }, { value: "b2", label: "Jo Smith" }] };
+const refuses: [string, string, typeof twins | typeof names][] = [
+  ["a name nobody has", "?batter=virat-kolhi", names], ["a name two people share", "?batter=jo-smith", twins],
+  ["a filter that does not exist", "?batsman=virat-kohli", names], ["a team that does not exist", "?team=xyz", names],
+  ["a stat that does not exist", "?stat=speed", names], ["a filter given twice", "?phase=death&phase=middle", names],
+  ["a range backwards", "?season=2020-2016", names], ["a value of the wrong kind", "?phase=virat-kohli", names],
+];
+for (const [what, url, n] of refuses) if (!fromSearch(url, n).bad) fail(url, `a link with ${what} was not declined`);
+if (toSearch({ filters: { batter: ["a1"] }, groupBy: null, metric: null }, twins) !== "?batter=jo-smith-a1") fail("twins", "a shared name is not told apart by id");
 
 // The text box's one refusal: a word one typo from a player. It may not fire on a question it has
 // no business with, and must fire on the one it is for.
@@ -162,6 +234,7 @@ if (undemanded.length) {
 }
 
 console.log(`\nlexer — ${lexed}/${supported} questions read exactly on every field it owns`);
+console.log(`links — ${supported} questions and every name in the vocabulary survive the URL; the longest question is ${longest} characters`);
 
 const declined = CASES.filter((cs) => cs.expect === null);
 if (declined.length) {

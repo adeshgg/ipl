@@ -27,6 +27,11 @@ const P = {
   chahal: "57ee1fde", rashid: "5f547c8b", starc: "3fb19989", ashwin: "495d42a5",
   jadeja: "fe93fd9d", raina: "1dc12ab9", rayudu: "70d205c9", jaiswal: "6c19c6e5",
   sooryavanshi: "470f446b",
+  // Added with the banter run, 2026-12-11.
+  sky: "271f83cd", gayle: "db584dad", gabbar: "0a476045", kl: "b17e2f24", dk: "c03f1114",
+  buttler: "99b75528", bhuvi: "2e81a32d", stokes: "e087956b", hetmyer: "48a1d7b7", nkr: "aad0c365",
+  head: "12b610c2", narine: "9d430b40", green: "eaa76d3c", samson: "a4cc73aa", pant: "919a3be2",
+  klaasen: "235c2bb6",
 } as const;
 
 /** The latest season in the data. Everything relative ("this season") anchors here. */
@@ -51,14 +56,15 @@ export type Category =
   | "single-innings"
   | "fielding"
   | "match-level"
-  | "ambiguous-or-unsupported";
+  | "ambiguous-or-unsupported"
+  | "banter";
 
 export const CATEGORIES: Category[] = [
   "matchup-subject-vs-bowlertype", "matchup-subject-vs-battertype", "matchup-attr-vs-attr",
   "leaderboard-attr-filter", "compare-vs-versus", "team-metric-collision", "phase-over",
   "composition-stacking", "temporal-recency", "rank-direction", "qualifier-recovery",
   "batting-position", "season-by-season", "opponent-split",
-  "stage-venue-opponent", "single-innings", "fielding", "match-level", "ambiguous-or-unsupported",
+  "stage-venue-opponent", "single-innings", "fielding", "match-level", "ambiguous-or-unsupported", "banter",
 ];
 
 export interface Case {
@@ -69,6 +75,8 @@ export interface Case {
   expect: Query | null;
   /** True when the app must decline visibly rather than guess. Decision 15. */
   unsupported?: boolean;
+  /** The lexer alone must refuse it: two values of a one-value filter, a band the data does not define. */
+  conflict?: true;
   note?: string;
 }
 
@@ -356,6 +364,81 @@ export const CASES: Case[] = [
     expect: c({ groupBy: "toss_decision", metric: "toss_win_pct" }) },
   { id: "most-potm", q: "Most player of the match awards", category: "match-level",
     expect: top({ groupBy: "player_of_match", metric: "awards" }) },
+
+  // ── what fans actually type, 2026-12-11 ─────────────────────────────────────────────────────
+  // 60 questions through the real text box: 33 right, 18 wrong with no warning on any of them. Each
+  // case is a shape from that run (*What the banter run found* in NOTES.md).
+  { id: "nick-sky-spin", q: "sky vs spin", category: "banter",
+    expect: c({ filters: { batter: [P.sky], bowler_kind: "spin" } }),
+    note: "Unknown nickname: it vanished and the answer was pace against spin pooled for the whole league." },
+  { id: "nick-thala-death", q: "thala at the death", category: "banter",
+    expect: c({ filters: { batter: [P.dhoni], phase: "death" } }) },
+  { id: "nick-hitman-pp", q: "hitman powerplay", category: "banter",
+    expect: c({ filters: { batter: [P.rohit], phase: "powerplay" } }) },
+  { id: "nick-jaddu-economy", q: "jaddu bowling economy", category: "banter",
+    expect: c({ filters: { bowler: [P.jadeja] }, metric: "economy" }) },
+  { id: "nick-abd-vs-gayle", q: "abd vs gayle", category: "banter",
+    expect: c({ filters: { batter: [P.abd, P.gayle] }, groupBy: "batter" }),
+    note: "Answered as Gayle alone. 'abd' was unknown and the vs did not notice." },
+  { id: "nick-many-batters", q: "Compare mahi, hitman, king kohli, sky, mr 360, universe boss, gabbar, maxi, russ, kl, dk and jos",
+    category: "banter",
+    expect: c({ filters: { batter: [P.dhoni, P.rohit, P.kohli, P.sky, P.abd, P.gayle, P.gabbar, P.maxwell, P.russell, P.kl, P.dk, P.buttler] },
+                groupBy: "batter" }),
+    note: "Every batting nickname in SHORT_FORMS but 'msd', 'thala' and 'chiku', which name a person already here." },
+  { id: "nick-others", q: "msd vs chiku vs stokesy vs nkr vs hettie, runs scored", category: "banter",
+    expect: c({ filters: { batter: [P.dhoni, P.kohli, P.stokes, P.nkr, P.hetmyer] }, groupBy: "batter", metric: "runs" }) },
+  { id: "nick-bowlers", q: "yuzi vs bhuvi economy", category: "banter",
+    expect: c({ filters: { bowler: [P.chahal, P.bhuvi] }, groupBy: "bowler", metric: "economy" }) },
+  { id: "range-2022-to-2026", q: "Rohit Sharma powerplay strike rate by season 2022 to 2026", category: "banter",
+    expect: c({ filters: { batter: [P.rohit], phase: "powerplay", season: [2022, 2023, 2024, 2025, 2026] }, metric: "strike_rate", bySeason: true }),
+    note: "Read as 2022 and 2026 only: a range needed the word 'between'." },
+  { id: "playoffs-and-final", q: "Kohli vs Rohit in playoffs and the final", category: "banter",
+    expect: c({ filters: { batter: [P.kohli, P.rohit], stage: "playoffs" }, groupBy: "batter" }),
+    note: "The playoffs include the final, so naming both is the playoffs. It answered the final alone." },
+  { id: "seasons-against-each-other", q: "Travis Head powerplay strike rate 2024 vs 2025 vs 2026", category: "banter",
+    expect: c({ filters: { batter: [P.head], phase: "powerplay", season: [2024, 2025, 2026] }, metric: "strike_rate", bySeason: true }) },
+  { id: "phase-vs-phase", q: "Vaibhav Sooryavanshi strike rate in the powerplay vs middle overs", category: "banter",
+    expect: c({ filters: { batter: [P.sooryavanshi] }, groupBy: "phase", metric: "strike_rate" }),
+    note: "Kept the powerplay and dropped the middle overs." },
+  { id: "phases-and", q: "What did Starc do for DC in the powerplay and death in 2025 and 2026", category: "banter",
+    expect: c({ filters: { bowler: [P.starc], team: ["Delhi Capitals"], season: [2025, 2026] }, groupBy: "phase" }) },
+  { id: "chasing-vs-defending", q: "RCB wins at Chinnaswamy chasing vs batting first", category: "banter",
+    expect: c({ filters: { team: ["Royal Challengers Bengaluru"], venue: ["M Chinnaswamy Stadium"] }, groupBy: "innings", metric: "wins" }) },
+  { id: "spin-vs-pace-floor", q: "Klaasen strike rate against spin vs pace, min 300 balls", category: "banter",
+    expect: c({ filters: { batter: [P.klaasen] }, groupBy: "bowler_kind", metric: "strike_rate", having: { metric: "balls_faced", min: 300 } }),
+    note: "The model offers this split at 0.61, under the bar, so it was dropped; the floor then forced one row per bowler and none had faced 300 balls." },
+  { id: "player-two-franchises", q: "Sanju Samson strike rate for CSK vs for RR", category: "banter",
+    expect: c({ filters: { batter: [P.samson], team: ["Chennai Super Kings", "Rajasthan Royals"] }, groupBy: "team", metric: "strike_rate" }),
+    note: "Pooled into one row: a franchise per row is what a player named with two is asking." },
+  { id: "player-two-franchises-bare", q: "Rishabh Pant strike rate for DC vs LSG", category: "banter",
+    expect: c({ filters: { batter: [P.pant], team: ["Delhi Capitals", "Lucknow Super Giants"] }, groupBy: "team", metric: "strike_rate" }),
+    note: "LSG after a vs was the side he played against. After 'for DC' it is a second side he played for; the text box says so and offers the other reading." },
+  { id: "player-two-franchises-seasons", q: "Cameron Green runs and strike rate for KKR 2026 vs for MI 2023", category: "banter",
+    expect: c({ filters: { batter: [P.green], team: ["Kolkata Knight Riders", "Mumbai Indians"], season: [2023, 2026] }, groupBy: "team", bySeason: true }) },
+  { id: "season-record-sixes", q: "Most sixes in a single season", category: "banter",
+    expect: top({ groupBy: "player_season", metric: "sixes" }),
+    note: "Answered as the career board. Gayle's 59 in 2012 and Sooryavanshi's 72 in 2026 are both on this one." },
+  { id: "season-record-sr", q: "Highest strike rate in a season, min 300 balls", category: "banter",
+    expect: top({ groupBy: "player_season", metric: "strike_rate", having: { metric: "balls_faced", min: 300 } }) },
+  { id: "season-record-wickets", q: "Most wickets in an IPL season", category: "banter",
+    expect: top({ groupBy: "player_season", metric: "wickets" }) },
+  { id: "sixes-per-ball", q: "Who has hit more sixes per ball, Kohli or Rohit", category: "banter",
+    expect: c({ filters: { batter: [P.kohli, P.rohit] }, groupBy: "batter", metric: "balls_per_six" }),
+    note: "Balls per six, lower is better: the same order as more sixes per ball." },
+  { id: "dot-balls-bowled", q: "Most dot balls bowled in IPL: Bhuvi vs Bumrah vs Narine", category: "banter",
+    expect: c({ filters: { bowler: [P.bhuvi, P.bumrah, P.narine] }, groupBy: "bowler", metric: "dot_balls" }) },
+  { id: "dot-balls-faced", q: "Most dot balls faced", category: "banter",
+    expect: top({ groupBy: "batter", metric: "dots_faced" }) },
+
+  // ── declined, on purpose: a question the vocabulary can only half hold ───────────────────────
+  { id: "position-band", q: "Sunil Narine batting strike rate opening vs in the middle order", category: "banter", unsupported: true, conflict: true,
+    expect: null, note: "Kept 'opening' and dropped the middle order, which the data has no definition of." },
+  { id: "position-two", q: "Narine strike rate at number 3 vs number 4", category: "banter", unsupported: true, conflict: true, expect: null },
+  { id: "stage-two", q: "Kohli runs in league games vs the playoffs", category: "banter", unsupported: true, conflict: true, expect: null },
+  { id: "phase-on-one-stat", q: "Rabada vs Bhuvneshwar 2026: wickets, economy, powerplay wickets", category: "banter", unsupported: true, conflict: true,
+    expect: null, note: "The powerplay went onto the whole query." },
+  { id: "rank-grounds", q: "Which venue has the most sixes per ball", category: "banter", unsupported: true, conflict: true,
+    expect: null, note: "Answered as one league-wide figure." },
 ];
 
 export function byCategory(cases: Case[] = CASES): Record<Category, Case[]> {

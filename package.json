@@ -1,9 +1,14 @@
 {
-  "name": "askcric-v2",
+  "name": "fan-drs",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
-  "description": "Ask questions about 19 seasons of IPL in plain English.",
+  "description": "Take a review on any IPL argument: every ball since 2008, asked in plain English.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

@@ -19,7 +19,7 @@ import {
   GROUP_BY, METRICS, grainOf, naturalDir,
   type Filters, type GroupBy, type MetricId, type Query,
 } from "./query";
-import { settle } from "./sql";
+import { listOf, roleOf, settle } from "./sql";
 
 const URL = "https://classifier.dev/v1/classify";
 /**
@@ -40,13 +40,20 @@ export const THRESHOLD = 0.8;
  * with no id, so it stays unmasked instead of silently becoming the wrong person.
  */
 export const PEOPLE_SQL = `
-  SELECT name, CASE WHEN count(DISTINCT id) = 1 THEN any_value(id) END AS id FROM (
+  SELECT name, CASE WHEN count(DISTINCT id) = 1 THEN any_value(id) END AS id, bool_and(bowls) AS bowls FROM (
     SELECT DISTINCT regexp_replace(full_name, ' \\(.*\\)$', '') AS name, person_id AS id
     FROM innings_player WHERE full_name IS NOT NULL
-    UNION SELECT DISTINCT name, person_id FROM innings_player)
+    UNION SELECT DISTINCT name, person_id FROM innings_player) n
+  JOIN (SELECT person_id, sum(balls_bowled) > sum(balls) AS bowls FROM innings_player GROUP BY person_id) r
+    ON r.person_id = n.id
   GROUP BY name`;
-export const peopleFrom = (rows: Record<string, unknown>[]): People =>
-  Object.fromEntries(rows.map((r) => [String(r.name), r.id == null ? null : String(r.id)]));
+/** Who has bowled more balls than he has faced: the side a name is on when the model is unsure. */
+const BOWLS = new WeakMap<People, Set<string>>();
+export const peopleFrom = (rows: Record<string, unknown>[]): People => {
+  const people: People = Object.fromEntries(rows.map((r) => [String(r.name), r.id == null ? null : String(r.id)]));
+  BOWLS.set(people, new Set(rows.filter((r) => r.bowls && r.id != null).map((r) => String(r.id))));
+  return people;
+};
 
 // ── what the model is asked ──────────────────────────────────────────────────────────────────
 interface Dim { labels: string[]; instructions: string }
@@ -96,6 +103,9 @@ const ATTRIBUTES = {
   }),
 } satisfies Partial<Record<keyof Filters, Dim>>;
 
+/** Groups the lexer reads from the words ("powerplay vs death", "in a season"), so the model is never asked. */
+type LexerOwned = "phase" | "innings" | "player_season";
+
 const SHAPE = {
   groupBy: pick("What does one row of the answer mean? One named player's record, a batter-against-bowler head-to-head, or everything that matches pooled into one figure is none.", {
     batter: "one row per batter — any batting leaderboard (most runs, most sixes, best strike rate, however it is filtered: by left-handers, by openers, in an over or a phase), named batters compared side by side, or the batters a named bowler bowled to (who has scored most off Bumrah, the best batter against Chahal)",
@@ -108,7 +118,7 @@ const SHAPE = {
     toss_decision: "choosing to bat first and choosing to field first after winning the toss, side by side",
     batter_hand: "left-handers and right-handers side by side — the question names both hands",
     bowler_kind: "pace and spin side by side — the question names both, as in 'spin or pace'",
-  } satisfies Record<GroupBy, string>),
+  } satisfies Record<Exclude<GroupBy, LexerOwned>, string>),
   metric: pick("Which single statistic does the question rank by or ask for? 'How does X do against Y' and 'the best bowler against X' name none.",
     Object.fromEntries(Object.entries(METRICS).map(([m, d]) => [m, d.desc]))),
   dir: pick("Does the question want the WORST end of that statistic — the opposite of what is normally good? 'Best economy', 'most economical', 'most runs' and 'highest total' are none.", {
@@ -135,8 +145,17 @@ const roleDim = (m: Mention): Dim => ({
 export interface Answer { label: string; confidence: number }
 /** An answer under the bar that the chips offer instead of dropping. Decision 13. */
 export interface Maybe { key: string; label: string; confidence: number }
+/**
+ * Something the text box says beside an answer, or instead of one. A `try` is another reading of the
+ * same words, one click away, built the way the chips build one.
+ */
+export interface Note { text: string; tries?: { label: string; query: Query }[] }
 export interface Classified {
   query: Query; answers: Record<string, Answer>; mentions: Mention[]; error?: string;
+  /** What the answer leaves out or assumed. The answer is still drawn. */
+  notes: Note[];
+  /** A question it will not answer, and why. The query is empty: nothing runs. */
+  declined?: Note;
   /** Words one typo from a player, asked about only when the question named nobody. */
   unknown: { word: string; canonical: string }[];
   maybe: Maybe[];
@@ -158,10 +177,37 @@ const VALUE: Record<string, Record<string, unknown>> = {
 /** A leaderboard is capped; a comparison of named people or teams is not. See `top` in cases.ts. */
 const NAMED: Partial<Record<GroupBy, keyof Filters>> = { batter: "batter", bowler: "bowler", team: "team", fielder: "fielder" };
 
+/** What the other side of a player's name has that this side does not. */
+const BOWLER_ATTRS = ["bowler_arm", "bowler_kind", "bowler_spin", "bowler_overseas"] as const;
+const BATTER_ATTRS = ["batter_hand", "batter_nat", "batter_overseas"] as const;
+
+/**
+ * The same question with its people on one side, which is the other table's worth of figures: runs
+ * and strike rate are a batter's, wickets and economy a bowler's, and one question has one table.
+ * A head-to-head keeps both people and changes the statistic, which picks the side.
+ */
+const asRole = (q: Query, role: "batter" | "bowler"): Query => {
+  const f = { ...q.filters }, ids = [...(f.batter ?? []), ...(f.bowler ?? [])];
+  const matchup = Boolean(f.batter?.length && f.bowler?.length);
+  if (!matchup) { delete f.batter; delete f.bowler; f[role] = ids; }
+  const family = role === "batter" ? "batting" : "bowling";
+  const mine = q.metric && METRICS[q.metric].family === family ? q.metric : null;
+  return settle({ filters: f, groupBy: !matchup && ids.length > 1 ? role : null,
+                  metric: mine ?? (matchup ? (role === "batter" ? "runs" : "wickets") : null) });
+};
+
 export async function classify(text: string, people: People): Promise<Classified> {
   const lx = lex(text, people);
   const players = lx.mentions.filter((m) => m.kind === "player");
+  const venues = lx.mentions.filter((m) => m.kind === "venue");
+  const teams = lx.mentions.filter((m) => m.kind === "franchise" && m.side === "team");
   const unknown = players.length ? [] : nearMisses(lx.masked, people);
+  // One player for two franchises is that player's record with each, one row apiece.
+  const teamSplit = players.length === 1 && teams.length > 1;
+  // Said before the model is asked: these need nothing it knows, and the answer would be another question.
+  const early = lx.conflicts[0] ??
+    ([lx.phaseSplit, lx.inningsSplit, lx.kindSplit, lx.seasonRecord, teamSplit].filter(Boolean).length > 1
+      ? "That asks for two comparisons at once, and an answer can be split one way at a time. Ask one of them." : null);
 
   const dims: Record<string, Dim> = { ...ATTRIBUTES, ...SHAPE };
   for (const m of players) dims[m.placeholder] = roleDim(m);
@@ -169,27 +215,60 @@ export async function classify(text: string, people: People): Promise<Classified
   const answers: Record<string, Answer> = {};
   let error: string | undefined;
   try {
-    const res = await fetch(URL, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-classifier-share-data": "false" },
-      body: JSON.stringify({
-        items: [JSON.stringify({
-          domain: "Indian Premier League (IPL) cricket statistics, seasons 2008-2026",
-          question: lx.masked,
-        })],
-        dimensions: dims,
-        // "smart" re-asks low-confidence answers of an LLM, which would void the calibration.
-        tier: "fast",
-      }),
-    });
-    if (!res.ok) throw new Error(`classifier said ${res.status}: ${(await res.text()).slice(0, 160)}`);
-    const body = (await res.json()) as { results?: { dimensions?: Record<string, { label: string; scores: Record<string, number> }> }[] };
-    for (const [k, d] of Object.entries(body.results?.[0]?.dimensions ?? {}))
-      answers[k] = { label: d.label, confidence: d.scores[d.label] ?? 0 };
+    if (early) throw new Error("not asked");
+    // classifier.dev takes at most 20 questions a request, and seven named players take it past
+    // that, so the rest go in a second request alongside (the free tier allows four at once).
+    const all = Object.entries(dims), chunks: (typeof all)[] = [];
+    for (let i = 0; i < all.length; i += 20) chunks.push(all.slice(i, i + 20));
+    await Promise.all(chunks.map(async (chunk) => {
+      const res = await fetch(URL, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-classifier-share-data": "false" },
+        body: JSON.stringify({
+          items: [JSON.stringify({
+            domain: "Indian Premier League (IPL) cricket statistics, seasons 2008-2026",
+            question: lx.masked,
+          })],
+          dimensions: Object.fromEntries(chunk),
+          // "smart" re-asks low-confidence answers of an LLM, which would void the calibration.
+          tier: "fast",
+        }),
+      });
+      if (!res.ok) throw new Error(`classifier said ${res.status}: ${(await res.text()).slice(0, 160)}`);
+      const body = (await res.json()) as { results?: { dimensions?: Record<string, { label: string; scores: Record<string, number> }> }[] };
+      for (const [k, d] of Object.entries(body.results?.[0]?.dimensions ?? {}))
+        answers[k] = { label: d.label, confidence: d.scores[d.label] ?? 0 };
+    }));
   } catch (e) {
     // No model is still an answer: the lexer's half of the question goes through on its own.
-    error = (e as Error).message;
+    error = early ? undefined : (e as Error).message;
   }
+
+  // Which side a named person is on. A name the lexer found is certain; only its side is a judgement,
+  // and a guess under the bar is not taken over what the statistics asked for say: "economy" is a
+  // bowler's. A weak guess nothing else settles keeps the model's word, and says so below.
+  const only = { batter: lx.families.batting && !lx.families.bowling, bowler: lx.families.bowling && !lx.families.batting };
+  // Three or more named people are a side-by-side, never a three-way matchup: one the model is
+  // unsure of joins the side it is sure the others are on ("…, maxi, russ, kl" is all batters).
+  const sure = players.map((p) => answers[p.placeholder]).filter((a) => a && a.confidence >= THRESHOLD)
+    .map((a) => (a!.label === "bowler" ? "bowler" as const : "batter" as const));
+  const crowd = players.length >= 3 && sure.length && sure.every((s) => s === sure[0]) ? sure[0]! : null;
+  const sideOf = (m: Mention) => {
+    const a = answers[m.placeholder];
+    // A keeper is a fielder only when the question is about fielding: "compare Dhoni, Karthik and
+    // Buttler" is three batters, though the model, knowing them as keepers, says fielder.
+    const fielding = /\b(catch|caught|stump|field|keep|run[- ]?outs?)/i.test(lx.masked);
+    const label: "batter" | "bowler" | "fielder" =
+      a?.label === "bowler" || (a?.label === "fielder" && fielding) ? a.label : "batter";
+    if (a && a.confidence >= THRESHOLD) return { role: label, guessed: false };
+    if (only.bowler) return { role: "bowler" as const, guessed: false };
+    if (only.batter) return { role: "batter" as const, guessed: false };
+    if (crowd) return { role: crowd, guessed: false };
+    // Nothing in the words settles it, so the record does: "thala at the death" is Dhoni batting,
+    // whatever a model unsure of him says. A bowler taken this way says so.
+    const role = BOWLS.get(people)?.has(m.id) ? "bowler" as const : "batter" as const;
+    return { role, guessed: role === "bowler" };
+  };
 
   /** The object, with `taken` counted as sure. Rebuilt whole, so an accepted group gets its top-N. */
   const build = (taken: string[]): Query => {
@@ -209,24 +288,24 @@ export async function classify(text: string, people: People): Promise<Classified
       if (m.kind === "venue") (f.venue ??= []).push(m.id);
       if (m.kind === "franchise") (f[m.side === "opponent" ? "opponent" : "team"] ??= []).push(m.id);
     }
-    // A name the lexer found is certain; only its side is a judgement, so a person is never dropped
-    // for a low-confidence role — the chip shows which side they landed on and one click moves them.
-    for (const m of players) {
-      const said = answers[m.placeholder]?.label;
-      const role = said === "bowler" || said === "fielder" ? said : "batter";
-      (f[role] ??= []).push(m.id);
-    }
+    for (const m of players) (f[sideOf(m).role] ??= []).push(m.id);
 
     // ── what the model owns ──
     for (const k of Object.keys(ATTRIBUTES) as (keyof typeof ATTRIBUTES)[]) {
       const v = sure(k);
       if (v) (f as Record<string, unknown>)[k] = VALUE[k]?.[v] ?? v;
     }
+    // Both of two values is a split, so neither is a filter, whatever the model made of it.
+    if (lx.kindSplit) delete f.bowler_kind;
+    if (lx.inningsSplit) delete f.innings;
     // "Best figures" is wickets in one spell, whatever the model made of it.
-    const groupBy = (lx.figures ? "player_innings" : sure("groupBy")) as GroupBy | null;
-    const metric = (lx.figures ? "wickets" : sure("metric")) as MetricId | null;
+    const metric = (lx.figures ? "wickets" : lx.sixRate ? "balls_per_six" : sure("metric")) as MetricId | null;
+    // What the words split on is the lexer's: the model offers these under the bar and then pools them.
+    const split = lx.phaseSplit ? "phase" : lx.inningsSplit ? "innings" : lx.kindSplit ? "bowler_kind"
+      : lx.seasonRecord ? "player_season" : teamSplit ? "team" : null;
+    const groupBy = (lx.figures ? "player_innings" : split ?? sure("groupBy")) as GroupBy | null;
     const q: Query = { filters: f, groupBy, metric };
-    if (lx.bySeason) q.bySeason = true;
+    if (lx.bySeason && split !== "player_season") q.bySeason = true;
     const reversed = Boolean(sure("dir"));
     if (metric && reversed) q.dir = naturalDir(metric) === "desc" ? "asc" : "desc";
     if (metric && lx.qualifier) {
@@ -238,14 +317,23 @@ export async function classify(text: string, people: People): Promise<Classified
     // it agree. ponytail: "Kohli and Rohit combined" would want the pool; the chip's split hint
     // runs the other way for that, so add a "together" cue the day someone asks.
     if (!q.groupBy) q.groupBy = (["batter", "bowler"] as const).find((r) => (f[r]?.length ?? 0) > 1) ?? null;
+    // "Most runs each season" names nobody, so the superlative ranks people: each season's leader,
+    // not the league's total for it. The model offers the group at 0.73, under the bar.
+    const family = metric && METRICS[metric].family;
+    if (!q.groupBy && lx.bySeason && !lx.mentions.length && (family === "batting" || family === "bowling") &&
+        /\b(?:most|highest|best|lowest|fewest|least|top)\b/i.test(lx.masked))
+      q.groupBy = family === "batting" ? "batter" : "bowler";
     // One named person split one row each is one row: the group says nothing, so it goes.
     const own = q.groupBy && NAMED[q.groupBy];
     if (own && (f[own] as unknown[] | undefined)?.length === 1) q.groupBy = null;
     // A floor or a direction ranks rows, and one named player's record is one row, so there must be
     // rows to rank: "Kohli's worst strike rate against, min 20 balls" is one row per bowler he faced.
     // So must "the best bowler against Kohli", whose superlative names the other side (the lexer's).
+    // Not when the opponent is a kind of bowler: "Kohli against spin, min 300 balls" is one row, and
+    // a floor on every bowler of it is an empty table.
     const other = f.batter?.length ? "bowler" : f.bowler?.length ? "batter" : null;
-    if (other && !q.groupBy && !q.bySeason && players.length === 1 && (q.having || q.dir || lx.ranked === other))
+    const kinded = (other === "bowler" ? BOWLER_ATTRS : BATTER_ATTRS).some((a) => f[a] != null);
+    if (other && !q.groupBy && !q.bySeason && players.length === 1 && !kinded && (q.having || q.dir || lx.ranked === other))
       q.groupBy = other;
     const named = q.groupBy && NAMED[q.groupBy];
     const ids = named ? ((f[named] as unknown[] | undefined)?.length ?? 0) : 0;
@@ -257,14 +345,61 @@ export async function classify(text: string, people: People): Promise<Classified
     return out;
   };
 
-  const query = build([]);
+  const built = build([]);
   const same = (a: Query, b: Query) => JSON.stringify(a) === JSON.stringify(b);
+
+  // ── what it will not answer, and what it answers with a caveat ──
+  const notes: Note[] = [];
+  const kinds = (m: Mention[]) => m.map((x) => x.canonical);
+  const refuse = !early && built.metric && lx.seasonRecord && METRICS[built.metric].family !== "batting" && METRICS[built.metric].family !== "bowling"
+    ? "A record in a season is a player's. A side's seasons are season by season." : null;
+  const unranked = !early && listOf(built) && !built.metric
+    ? "That asks for a list but not what to rank it by. Name a statistic: most runs, best economy, most sixes." : null;
+  const grounds = !early && venues.length > 1 ? {
+    text: "Two grounds cannot be compared yet, and adding them together would answer a third question. Ask about one:",
+    tries: venues.map((v) => ({ label: v.canonical, query: { ...built, filters: { ...built.filters, venue: [v.id] } } })),
+  } : null;
+  // A statistic the model offered under the bar is one click away, not lost with the question:
+  // "lowest total successfully defended" comes back as runs at 0.79.
+  const offered = answers.metric && answers.metric.label !== NONE && answers.metric.confidence >= OFFER ? answers.metric.label : null;
+  const declined: Note | undefined =
+    unranked && !early && !refuse && offered
+      ? { text: "Not sure what this is ranked by. Did you mean:", tries: [{ label: `ranked by ${offered.replaceAll("_", " ")}`, query: build(["metric"]) }] }
+      : (early || refuse || unranked) ? { text: (early ?? refuse ?? unranked)! } : grounds ?? undefined;
+
+  if (!declined) {
+    if (lx.rival)
+      notes.push({ text: `“${lx.rival}” is not a player I know, so the answer leaves it out.` });
+    if (teamSplit && /\bfor\s+<TEAM_\d>[\s\d,]*(?:vs\.?|versus|v)\s+<TEAM_\d>/i.test(lx.masked))
+      notes.push({
+        text: `Read as ${kinds(players)[0]} for each of ${kinds(teams).join(" and ")}, one row each.`,
+        tries: [{ label: `for ${kinds(teams)[0]}, against ${kinds(teams)[1]}`,
+                  query: settle({ ...built, groupBy: null, filters: { ...built.filters, team: [teams[0]!.id], opponent: [teams[1]!.id] } }) }],
+      });
+    if (lx.families.batting && lx.families.bowling && (players.length || built.metric === null)) {
+      // A batter's figures and a bowler's are two tables, and one question draws one of them.
+      const shown = roleOf(built) === "bowling" ? "bowler" : "batter";
+      notes.push({
+        text: `Batting and bowling figures are separate tables, so this shows the ${shown === "batter" ? "batting" : "bowling"} side only.`,
+        tries: (["batter", "bowler"] as const).filter((r) => r !== shown || (built.filters.batter?.length && built.filters.bowler?.length))
+          .map((r) => ({ label: r === "batter" ? "batting" : "bowling", query: asRole(built, r) })),
+      });
+    }
+    for (const m of players) {
+      // Said once already when the question wanted both tables.
+      if (!sideOf(m).guessed || (lx.families.batting && lx.families.bowling)) continue;
+      notes.push({ text: `Not sure ${m.canonical} is the bowler here. Taken as one.`, tries: [{ label: "as a batter", query: asRole(built, "batter") }] });
+      break;
+    }
+  }
+
   // Only an answer that would change the object is worth a chip: a group the rules above drop is not.
   const maybe = (Object.keys({ ...ATTRIBUTES, ...SHAPE }))
     .map((key) => ({ key, ...answers[key]! }))
     .filter((a) => a.label && a.label !== NONE && a.confidence >= OFFER && a.confidence < THRESHOLD)
-    .filter((a) => !same(build([a.key]), query))
+    .filter((a) => !same(build([a.key]), built))
     .sort((a, b) => b.confidence - a.confidence);
 
-  return { query, answers, mentions: lx.mentions, error, unknown, maybe, accept: build };
+  const query: Query = declined ? { filters: {}, groupBy: null, metric: null } : built;
+  return { query, answers, mentions: lx.mentions, error, unknown, notes, declined, maybe: declined ? [] : maybe, accept: build };
 }

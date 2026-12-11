@@ -1,4 +1,4 @@
-# AskCric v2 — decision record
+# Fan DRS (was AskCric v2) — decision record
 
 Design settled 2026-09-19. Build order steps 1–3 done 2026-09-20, steps 4–6 2026-09-23. All six
 are done; the next thing is to use it. This file records what was decided and why; `CONTEXT.md` holds the vocabulary, `docs/adr/`
@@ -66,7 +66,10 @@ unrepresentable rather than merely unlikely.
 
 **7. The query object is the application state.** It lives in the URL. Text fills it, chips fill
 it, a link fills it; everything downstream reads it. Shareable, bookmarkable, diffable, testable
-without a browser.
+without a browser. The address is `?batter=virat-kohli&phase=death&by=bowler&stat=economy`; `src/link.ts`
+is the one place that knows the grammar, and `pnpm corpus` round-trips every labelled question
+and every name in the vocabulary through it. The first form, JSON in the hash, still opens and is
+rewritten to the short one. A name nobody has, or two people share, declines rather than dropping.
 
 **8. One nullable `metric` field, not a list.** There are two different things here: the *named
 metric* (what you sort by — often absent, as in "Kohli vs left-arm pace") and the *display bundle*
@@ -143,7 +146,10 @@ This should be genuinely nice to use, and that is part of why the project exists
 - **No spinners, anywhere.** Queries take 2–19ms (measured), so there is nothing to wait
   for. Transitions carry the feedback that a loading state would otherwise carry. The one real
   wait is the first-load Parquet fetch, and that gets a proper designed state rather than a
-  throbber.
+  throbber. *Amended 2026-12-11:* one exception — a skeleton that holds the answer's place (the
+  meta line, the stat grid, a row of bars; no spinner, no words) while a typed question is being
+  read or a query runs for longer than 150ms, because the owner saw the previous answer sitting
+  under the new question. Chip edits answer in milliseconds and never show it.
 - **Chips must feel physical.** They are the primary interaction surface — adding, dropping,
   editing, and correcting them is the app. This is where the animation budget goes.
 - **Keyboard-first.** The text box and the chip menu should both be fully operable without a
@@ -533,8 +539,8 @@ only for chips, which is the one thing CSS cannot do (exit and FLIP). A new kind
 in once, and the same kind updating in place does not animate.
 
 **Left alone on purpose:** the sixteen explicit `WHERE` lines in `sql.ts` (a data-driven loop
-would be shorter and harder to read against `pnpm sql`'s asserts), and JSON in the hash (the
-existing `ponytail:`).
+would be shorter and harder to read against `pnpm sql`'s asserts), and JSON in the hash (since replaced by
+`src/link.ts`).
 
 ## What the charts pass added (2026-09-23)
 
@@ -819,6 +825,60 @@ over" at 0.79, one offer away. The 0.80–0.90 band scored 94.1% of 17 and 84.2%
 76.2% before the fix. The bar moves back if a wrong field turns up in that band that a
 description cannot fix.
 
+## What the banter run found (2026-12-11)
+
+Before launch, 60 questions of the kind fans type — nicknames, "X vs Y" in every sense, a player for
+two franchises, "in a season" — went through the exact text-box pipeline (`classify` then `compile`
+then the Parquet), each answer judged by hand against the data. **33 were right, 9 partly, and 18
+wrong, and not one of the 18 said so.** That is the failure this design exists to prevent, and nearly
+all of it was one thing: a word the vocabulary has no slot for, or a slot that holds one value
+given two, quietly dropped, with a plausible number left behind.
+
+**After, on the same 60 (a measurement like `pnpm eval`, not a gate):** 52 right, 4 shown with a
+note that names what the answer leaves out and offers the other reading, 4 declined out loud with
+the reason, **0 wrong**. The four with a note are the ones whose words ask for two tables or have two
+readings: Stokes's runs, wickets, strike rate and economy; Hardik against Arshdeep "runs and wickets";
+Pant for DC vs LSG, where LSG might be who he played against; and Jadeja's batting and bowling for
+two sides.
+
+- **Nicknames:** sky, abd, mr 360, thala, mahi, msd, hitman, jaddu, bhuvi, gabbar, universe boss,
+  maxi, russ, yuzi, kl, dk, jos, king kohli, chiku, nkr, stokesy, hettie. "ash" is left out: it is
+  Ashwin and Ashton Turner. A name that is unknown is still unknown, so a word beside a player and a
+  vs that is nobody ("abd vs gayle" before the fix) now says "not a player I know" instead of
+  answering about the other. `nearMisses` stayed as it was: a typo check needs five letters to
+  avoid reading half of English as a name, and these are three.
+- **Seasons, stage:** "2022 to 2026" is a range without "between". The playoffs include the final, so
+  naming both is the playoffs. "2024 vs 2025 vs 2026" is `bySeason`, a row each.
+- **Two values of a one-value filter** are a split, owned by the lexer as "spin or pace" already was
+  (the model offers it at 0.6–0.7, under the bar, and a dropped group pools): "powerplay vs death" is
+  `groupBy: phase`, "chasing vs batting first" `groupBy: innings`, "spin vs pace" `bowler_kind`.
+  A player named with two franchises is `groupBy: team` — "for DC vs LSG" reads LSG as a second side
+  he played for, since a team introduced by "for" makes the next one his, and the note offers the
+  other reading. Two splits in one question decline. The floor that forced one row per bowler is gone
+  when the opponent is a kind of bowler: "Klaasen against spin, min 300 balls" had no bowler with 300
+  balls and an empty table; a floor that removes every row now says so.
+- **Season records** are `groupBy: player_season`, ranked over all of them: Sooryavanshi's 72 sixes
+  in 2026, Gayle's 59 in 2012 behind. It is the ponytail in *What first use found*, closed with no
+  new field; `pnpm sql` asserts both numbers. A side's record in a season declines.
+- **Dots and sixes per ball:** `dot_balls` (a legal ball the bowler was charged nothing for — a leg-bye
+  is a dot, as it is not in his runs conceded) and `dots_faced`. "Sixes per ball" and "balls per
+  six" are `balls_per_six`, read by the lexer; the model never found it.
+- **Ranked by nothing:** a list with no statistic got ten rows in key order and rendered as a top ten.
+  `settle` no longer caps it, and the text box declines it: "ranked by what?".
+- **Declined, with the reason:** two grounds (offers each alone — pooling them answers a third
+  question), ranking grounds, two batting positions, "middle order" and the other bands the data
+  does not define, league against playoffs, and a phase in front of one stat among several
+  ("wickets, economy, powerplay wickets"), which a query would apply to all of them.
+- **Said beside the answer:** both batting and bowling figures asked for (one table is drawn, the other
+  is a click), and a role the model guessed below the bar when no statistic settles it. A role at
+  any confidence used to be taken.
+
+`pnpm corpus` holds the lexer half: 28 new cases, five of them the declines, and every supported
+case must read with no conflict and no unknown rival. It also runs `classify` with the network
+refused, which is enough for everything the lexer owns. ponytail: venue and batting position are
+declines, not splits; a group each is the upgrade the day two grounds or two slots are asked for
+often. The model's descriptions were not touched, so `pnpm eval` is unchanged and unrun.
+
 ## Build order
 
 The two unknowns that gated everything are closed, and all six steps are done. **Stop here and use
@@ -863,6 +923,7 @@ Stop after 6 and use it before deciding anything else.
 | `src/sql.ts` | the query object -> one SQL string. The only place SQL is assembled |
 | `src/sqlcheck.ts` | `pnpm sql` — compiles all 61 questions and runs them against the real Parquet |
 | `src/app.tsx` | the chips and the URL. Steps 3 and 6 |
+| `src/link.ts` | the query object <-> the address (`?batter=virat-kohli&...`), and the name lists it reads against. Checked by `pnpm corpus` |
 | `src/views.tsx` | the four views, chosen by result shape. Step 5, the charts pass and charts everywhere |
 | `src/smoke.ts` | `pnpm smoke` — drives the built app in headless Chrome: a check per view, against Node |
 | `src/db.ts` | duckdb-wasm and the three Parquet files, booted once |

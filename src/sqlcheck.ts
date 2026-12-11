@@ -92,6 +92,22 @@ const perSeason = new Set(orangeRows.map((r) => r.season)).size === orangeRows.l
 if (!perSeason) fail("each season", `expected 19 rows, one per season, 2016 Kohli 973; got ${orangeRows.length}, ${JSON.stringify(y2016)}`);
 console.log(`${perSeason ? "ok  " : "FAIL"}  one leader per season      ${orangeRows.length} rows, 2016 ${y2016?.name} ${y2016?.runs}`);
 
+// A season record is the best player-seasons of all, ranked together: Sooryavanshi's 72 sixes in 2026
+// first, Gayle's 59 in 2012 behind him — which a per-season top-N (each season's leader) never shows.
+const board = await run(compile(CASES.find((c) => c.id === "season-record-sixes")!.expect!));
+const tops = board[0]?.name === "V Suryavanshi" && board[0]?.season === 2026 && board[0]?.sixes === 72;
+const gayle12 = board.find((r) => r.name === "CH Gayle" && r.season === 2012);
+const ranked = board.every((r, i) => i === 0 || Number(board[i - 1]!.sixes) >= Number(r.sixes));
+if (!tops || gayle12?.sixes !== 59 || !ranked) fail("season record", `expected 72 (2026), then Gayle's 59 (2012), highest first; got ${JSON.stringify(board.slice(0, 3))}`);
+console.log(`${tops && gayle12?.sixes === 59 && ranked ? "ok  " : "FAIL"}  a season record            ${board[0]?.name} ${board[0]?.sixes} in ${board[0]?.season}, Gayle ${gayle12?.sixes} in 2012`);
+
+// A split adds up to the whole: Kohli's three phases are his career, and the two innings are every match.
+const sumOf = async (q: Query, column: string) => (await run(compile(q))).reduce((n, r) => n + Number(r[column]), 0);
+const byPhase = await sumOf({ filters: { batter: [KOHLI] }, groupBy: "phase", metric: "runs" }, "runs");
+const byInnings = await sumOf({ filters: { batter: [KOHLI] }, groupBy: "innings", metric: "runs" }, "runs");
+if (byPhase !== 9336 || byInnings !== 9336) fail("splits", `Kohli by phase ${byPhase}, by innings ${byInnings}, career 9336`);
+console.log(`${byPhase === 9336 && byInnings === 9336 ? "ok  " : "FAIL"}  splits add up              by phase ${byPhase}, by innings ${byInnings}`);
+
 // Kohli's toughest bowler has bowled him at least ten balls: one dot ball is not a matchup.
 const tough = await run(compile(CASES.find((c) => c.id === "best-bowler-vs-kohli")!.expect!));
 const floored = tough.every((r) => Number(r.balls_faced) >= 10) && tough.length === 10;

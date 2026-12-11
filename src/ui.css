@@ -105,15 +105,12 @@ main .col { display: flex; flex-direction: column; }
   letter-spacing: -0.01em;
   text-decoration: none;
 }
-/* A ball on a length: the one piece of cricket in the chrome. */
+/* The fan giving the T, on its own cream tile (public/logo.png); the ring keeps the tile's edge on light paper. */
 .mark {
-  width: 1.25rem;
-  height: 1.25rem;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 135% 50%, transparent 58%, var(--bg) 59% 66%, transparent 67%),
-    radial-gradient(circle at -35% 50%, transparent 58%, var(--bg) 59% 66%, transparent 67%),
-    var(--ink);
+  width: 2rem;
+  height: 2rem;
+  border-radius: 22%;
+  box-shadow: 0 0 0 1px var(--line);
 }
 .meta { display: flex; align-items: center; gap: 1rem; font: 0.8125rem var(--mono); color: var(--dim); letter-spacing: 0.04em; }
 
@@ -321,6 +318,9 @@ button:active:not(:disabled) { transform: scale(0.97); }
 /* ── the answer and everything said about it ──────────────────────────────────────────────── */
 /* Space held for an answer, so boot, the examples and a result swap without the credit jumping. */
 .answer-area { margin-top: 3.5rem; min-height: 34rem; }
+/* One cell, so the answer and its skeleton crossfade in the same place instead of stacking. */
+.answer-area { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.answer-area > * { grid-area: 1 / 1; min-width: 0; }
 
 .hint, .decline { margin: 0 0 1rem; padding-left: 0.875rem; border-left: 2px solid var(--line-strong); color: var(--dim); font-size: 0.9375rem; }
 .hint button { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; padding: 0.125rem 0.25rem; }
@@ -352,7 +352,7 @@ button:active:not(:disabled) { transform: scale(0.97); }
 
 /* The hairline grid: the grid draws its top and left edge, each cell its right and bottom, so a
    short last row simply ends instead of leaving a filled gap. */
-.examples, .stat dl {
+.examples, .stat dl, .sk dl {
   display: grid;
   margin: 0;
   padding: 0;
@@ -360,7 +360,7 @@ button:active:not(:disabled) { transform: scale(0.97); }
   border-top: 1px solid var(--line);
   border-left: 1px solid var(--line);
 }
-.examples li, .stat dl > div { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.examples li, .stat dl > div, .sk dl > div { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .examples { grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); }
 .examples li { display: flex; }
 .examples button {
@@ -382,16 +382,32 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .answer { animation: arrive 220ms var(--ease-out); }
 @keyframes arrive { from { opacity: 0; translate: 0 4px; } }
 
+/* The answer's place, held while a question is worked out (app.tsx `Skeleton`): the meta line, the
+   stat grid and a row of bars, borrowing the stat grid's own rules above so nothing moves when the
+   real answer lands. A pulse on opacity; under reduced motion the rule at the foot stills it. */
+.sk i { display: block; background: var(--line); border-radius: 2px; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.45; } }
+.sk-meta { margin: 0 0 1.5rem; }
+.sk-meta i { height: 0.6875rem; width: min(16rem, 70%); }
+.sk h2 { margin: 0 0 1.25rem; }
+.sk h2 i { height: 1.5rem; width: min(14rem, 80%); }
+.sk dt i { height: 0.6875rem; width: 3.5rem; }
+.sk dd { margin: 0.5rem 0 0; }
+.sk dd i { height: 1.75rem; width: 5rem; }
+.sk .lead dd i { height: clamp(3rem, 2rem + 4vw, 4.5rem); width: 8rem; }
+.sk-bars { display: flex; align-items: flex-end; gap: 0.25rem; height: 9rem; margin-top: 3rem; border-bottom: 1px solid var(--line); }
+.sk-bars i { flex: 1; border-radius: 2px 2px 0 0; }
+
 /* What one row means, said once above it: pooled and split must never look alike. */
 .count { margin: 0 0 1.5rem; font-size: 0.6875rem; color: var(--faint); font-variant-numeric: tabular-nums; }
 
 .stat h2 { margin: 0 0 1.25rem; font-size: 1.5rem; font-weight: 600; letter-spacing: -0.02em; }
-.stat dl { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); }
-.stat dl > div { padding: 1.125rem 1.25rem 1.25rem; }
+.stat dl, .sk dl { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); }
+.stat dl > div, .sk dl > div { padding: 1.125rem 1.25rem 1.25rem; }
 .stat dt { font-size: 0.6875rem; }
 .stat dd { margin: 0.5rem 0 0; font-size: 1.75rem; font-weight: 600; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 /* The figure asked for leads: two cells wide, and the only colour on the page. */
-.stat .lead { grid-column: span 2; }
+.stat .lead, .sk .lead { grid-column: span 2; }
 .stat .lead dd { font-size: clamp(3rem, 2rem + 4vw, 4.5rem); letter-spacing: -0.045em; color: var(--accent); }
 
 /* ── the chart: HTML in a grid, one column per season ─────────────────────────────────────── */
@@ -703,6 +719,39 @@ th[aria-sort="ascending"] .sort::after { content: " ↑"; }
   .report button:hover { color: var(--ink); }
 }
 
+/* What to do with an answer once it is right: take it somewhere. Both are one control, a bordered
+   button, so a link to X and a button that copies read as the pair they are. */
+.share { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 3rem 0 0; }
+.share + .report { margin-top: 1.25rem; }
+.act {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  padding: 0 0.875rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+  transition: transform 120ms var(--ease-out), background-color 150ms ease, border-color 150ms ease;
+}
+.act:active { transform: scale(0.97); }
+.act svg { flex: none; width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* A fixed width, so "Link copied" taking the place of "Share" moves nothing beside it. */
+.share button.act { min-width: 8.25rem; }
+.act .swap { display: inline-flex; align-items: center; gap: 0.5rem; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (hover: hover) and (pointer: fine) {
+  .act:hover { background: var(--raised); border-color: var(--faint); }
+}
+@media (pointer: coarse) { .act { min-height: 44px; } }
+
 /* The one line the licence asks for, at the foot of the sheet and no louder than it must be. */
 .credit { margin: auto 0 0; padding-top: 5rem; color: var(--faint); font-size: 0.75rem; }
 .credit a { color: inherit; }
@@ -718,11 +767,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
   .ask button { width: 5.5rem; }
   .ask button kbd { display: none; }
   .chips { padding: 0.75rem; }
-  .stat .lead { grid-column: 1 / -1; }
+  .stat .lead, .sk .lead { grid-column: 1 / -1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
-  button:active:not(:disabled) { transform: none; }
+  button:active:not(:disabled), .act:active { transform: none; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }

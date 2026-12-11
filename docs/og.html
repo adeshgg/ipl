@@ -1,0 +1,63 @@
+<!-- Regenerate public/og.png: serve this folder or open the file, then screenshot a 1200x630 viewport at deviceScaleFactor 1 (puppeteer: page.setViewport({ width: 1200, height: 630 }); page.screenshot({ path: "public/og.png" })). mascot.png is the fan from the logo, the whole figure. -->
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<title>Fan DRS link preview</title>
+<style>
+  :root {
+    --bg: #f9f5ec; --panel: #fffdf8; --line: #e6dfd0; --line-strong: #cfc6b3; --ink: #17181b; --dim: #6f6a60; --faint: #a39d90; --accent: #d8362b;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1200px; height: 630px; overflow: hidden; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+  .sheet { position: relative; width: 1200px; height: 630px; }
+  .rail { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+  .rail.l { left: 72px; } .rail.r { right: 72px; }
+  .rule { position: absolute; left: 0; right: 0; top: 104px; height: 1px; background: var(--line); }
+  .cross { position: absolute; top: 99px; width: 9px; height: 11px; background:
+    linear-gradient(var(--line-strong), var(--line-strong)) center / 1px 100% no-repeat,
+    linear-gradient(var(--line-strong), var(--line-strong)) center / 100% 1px no-repeat; }
+  .cross.l { left: 68px; } .cross.r { right: 68px; }
+
+  .mast { position: absolute; left: 112px; right: 112px; top: 0; height: 104px; display: flex; align-items: center; justify-content: space-between; }
+  .brand { display: inline-flex; align-items: center; gap: 16px; font-weight: 650; font-size: 30px; letter-spacing: -0.015em; }
+  .brand img { width: 48px; height: 48px; border-radius: 11px; box-shadow: 0 0 0 1px var(--line-strong); }
+  .meta { font: 15px var(--mono); color: var(--dim); letter-spacing: 0.04em; }
+
+  h1 { position: absolute; left: 112px; top: 160px; width: 560px; font-size: 72px; line-height: 1.02; letter-spacing: -0.045em; font-weight: 750; }
+  h1 span { display: block; margin-top: 12px; color: var(--accent); }
+
+  /* One real verdict, as the app's stat line, under the claim. */
+  .verdict { position: absolute; left: 112px; top: 418px; width: 496px; border: 1px solid var(--line); background: var(--panel); }
+  .verdict .tag { padding: 12px 20px; border-bottom: 1px solid var(--line); }
+  .tag, dt { font: 12px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+  .tag b { font-weight: 400; color: var(--faint); }
+  dl { display: grid; grid-template-columns: 1.3fr 1fr 0.7fr 1.2fr; }
+  dl > div { padding: 12px 20px 14px; border-right: 1px solid var(--line); }
+  dl > div:last-child { border-right: 0; }
+  dd { margin-top: 2px; font-size: 34px; font-weight: 650; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  dl > div:first-child dd { color: var(--accent); }
+
+  /* The fan, giving the T, standing on the bottom edge. */
+  .fan { position: absolute; right: 74px; bottom: 0; height: 484px; }
+</style>
+<div class="sheet">
+  <div class="rail l"></div><div class="rail r"></div><div class="rule"></div><div class="cross l"></div><div class="cross r"></div>
+  <div class="mast">
+    <span class="brand"><img src="../public/logo.png" alt="" />Fan DRS</span>
+    <span class="meta">fan-drs.adeshgg.in</span>
+  </div>
+  <h1>Every IPL ball since 2008. <span>Take a review.</span></h1>
+  <div class="verdict">
+    <p class="tag">Kohli <b>vs</b> Bumrah</p>
+    <dl>
+      <div><dt>Runs</dt><dd>159</dd></div>
+      <div><dt>Balls</dt><dd>108</dd></div>
+      <div><dt>Out</dt><dd>5</dd></div>
+      <div><dt>SR</dt><dd>147.22</dd></div>
+    </dl>
+  </div>
+  <img class="fan" src="mascot.png" alt="" />
+</div>

@@ -21,7 +21,7 @@
  */
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { GROUP_BY, METRICS, naturalDir, type MetricId, type Query } from "./query";
+import { FILTER_UI, GROUP_BY, METRICS, naturalDir, type MetricId, type Query } from "./query";
 import { bundleOf, roleOf } from "./sql";
 import type { Cell, Row } from "./db";
 
@@ -76,7 +76,9 @@ const columnsOf = (rows: Row[], q: Query) => {
 };
 /** The metric asked for leads; with none asked for, the first of the bundle does. */
 const leadOf = (stats: MetricId[], q: Query) => (q.metric && stats.includes(q.metric) ? q.metric : stats[0]!);
-const titleOf = (r: Row, keys: string[]) => show(r.name ?? keys.map((k) => show(r[k] ?? "–")).join(" · "));
+// An innings is 1 or 2 in the data and "batting first" or "chasing" to whoever reads it.
+const titleOf = (r: Row, keys: string[]) =>
+  show(r.name ?? keys.map((k) => (k === "innings" ? (r[k] === 1 ? "batting first" : "chasing") : show(r[k] ?? "–"))).join(" · "));
 /** What tells one series from another: the group's id, else its key. Season is the x-axis, never a series. */
 const seriesKeyOf = (keys: string[], ids: string[]) => ids[0] ?? keys.find((k) => k !== "season");
 
@@ -86,7 +88,7 @@ export interface Acts { metric(m: MetricId): void; sort(m: MetricId): void }
 export function Answer({ rows, q, means, trend, total, act }: {
   rows: Row[]; q: Query; means: string; trend?: Row[]; total?: Row[]; act: Acts;
 }) {
-  if (!rows.length) return <p className="empty">No rows. Every delivery was filtered out.</p>;
+  if (!rows.length) return <p className="empty">{q.having ? "No rows. Nothing reached the minimum." : "No rows. Every delivery was filtered out."}</p>;
   const { keys, ids } = columnsOf(rows, q);
   const sk = seriesKeyOf(keys, ids);
   const lines = sk ? new Set(rows.map((r) => r[sk])).size : 1;
@@ -455,7 +457,9 @@ function Compare({ rows: ranked, q }: { rows: Row[]; q: Query }) {
  * filter the group splits — and otherwise in the order of their keys, which never changes.
  */
 const inNamedOrder = (rows: Row[], key: string, q: Query) => {
-  const named = q.groupBy ? (q.filters as Record<string, unknown>)[q.groupBy] : undefined;
+  // A split nobody named runs in the order the game does: powerplay, middle, death.
+  const named = q.groupBy ? (q.filters as Record<string, unknown>)[q.groupBy] ??
+    (FILTER_UI as Record<string, { options?: readonly unknown[] }>)[q.groupBy]?.options : undefined;
   const at = (r: Row) => (Array.isArray(named) ? named.indexOf(r[key]) : -1);
   return [...rows].sort((a, b) => at(a) - at(b) || String(a[key]).localeCompare(String(b[key])));
 };
@@ -536,6 +540,106 @@ function Bars({ rows, metric, label, then, tint }: {
   );
 }
 
+// ── the answer in a sentence ──────────────────────────────────────────────────────────────────
+/** A person's full name from their id, or undefined. `app.tsx` has them, as the options the chips offer. */
+export type Namer = (field: string, id: string) => string | undefined;
+
+const LIST = new Intl.ListFormat("en");
+/** How a fan writes one figure: "159 runs", "1 six", but "strike rate 147.22", a rate before its number. */
+const said = (c: string, v: Cell) => {
+  const n = cell(v, false), w = words(c);
+  if (c in METRICS && "rate" in METRICS[c as MetricId]) return `${w} ${n}`;
+  return `${n} ${v === 1 && c !== "innings" ? w.replace(/^sixes/, "six").replace(/^(\w+?)s\b/, "$1") : w}`;
+};
+const WHEN: Record<string, string> = {
+  powerplay: "in the powerplay", middle: "in the middle overs", death: "at the death",
+  league: "in league games", playoffs: "in the playoffs", final: "in the final",
+};
+/** Statistics a fan reaches for first, so a four-figure line says who was out and not only how many fours. */
+const GIST: MetricId[] = ["runs", "balls_faced", "dismissals", "strike_rate", "wickets", "runs_conceded", "economy", "matches", "wins", "losses"];
+
+/**
+ * What the filters say, in words: who the answer is about, and what it holds under. It is null for
+ * any filter without a sentence here (a left-arm bowler, an over) and for a player filter beside a
+ * group, where the statistic is that player's and not the row's. A half-described question is a
+ * verdict about a different question, and a sentence is worth sharing only if it is the right one.
+ */
+function scope(q: Query, name: Namer) {
+  const f = q.filters as Record<string, unknown>;
+  if (Object.keys(f).some((k) => !["batter", "bowler", "team", "opponent", "venue", "season", "stage", "phase"].includes(k))) return null;
+  // The filter a group splits holds the rows' own names, so it is not said twice.
+  const BAD = "\0";
+  const said = (k: string) => (q.groupBy === k ? [] : [f[k] ?? []].flat())
+    .map((v) => (k === "batter" || k === "bowler" ? name(k, String(v)) ?? BAD : String(v)));
+  const [batter, bowler, team, opponent, venue, season] = ["batter", "bowler", "team", "opponent", "venue", "season"].map(said);
+  const players = [batter, bowler].filter((p) => p!.length).map((p) => LIST.format(p!));
+  if (q.groupBy && players.length) return null;
+  const sides = q.groupBy || players.length;
+  const who = sides ? players.join(" vs ") : [team, opponent].filter((s) => s!.length).map((s) => LIST.format(s!)).join(" vs ");
+  const tail = [
+    sides && team!.length && `for ${LIST.format(team!)}`,
+    sides && opponent!.length && `against ${LIST.format(opponent!)}`,
+    venue!.length && `at ${LIST.format(venue!)}`,
+    season!.length && `in ${LIST.format(season!)}`,
+    WHEN[f.stage as string], WHEN[f.phase as string],
+  ].filter(Boolean).join(" ");
+  // A floor changes who can top the list: 6.58 an over is the best economy among those who bowled 500 balls.
+  const floor = q.having ? `with at least ${q.having.min} ${words(q.having.metric)}` : "";
+  return `${who}${tail}`.includes(BAD) ? null : { who, tail, floor };
+}
+
+/**
+ * One line for the answer on screen, for sharing: "Virat Kohli vs Jasprit Bumrah: runs 159, balls
+ * faced 108, ...", "Most sixes in the IPL: Chris Gayle, 357.". Every number is a cell the answer
+ * shows, formatted as it shows it. Null when there is no honest line: a chart, a filter the line
+ * cannot word, more than three rows to compare, a tie among too many.
+ */
+export function verdict(rows: Row[], q: Query, name: Namer): string | null {
+  const s = scope(q, name);
+  if (!s || !rows.length || q.bySeason) return null;
+  const { keys, ids, stats } = columnsOf(rows, q);
+  const lead = leadOf(stats, q);
+  const field = { batter: "batter", bowler: "bowler", fielder: "fielder", player_of_match: "fielder",
+                  player_innings: roleOf(q) === "bowling" ? "bowler" : "batter" }[q.groupBy as string];
+  // A person's id sits under whatever the grain calls it: "batter", or "person_id" at the innings grain.
+  const idColumn = ["person_id", "batter", "bowler", "fielder", "player_of_match"].find((c) => keys.includes(c));
+  const who = (r: Row) => (field && idColumn ? name(field, String(r[idColumn])) : undefined) ??
+    titleOf(r, keys.filter((k) => !ids.includes(k) && !["season", "opponent", "match_id", "innings"].includes(k)));
+  const put = (...parts: (string | false)[]) => parts.filter(Boolean).join(" ");
+  const about = put(s.tail, s.floor);
+
+  if (rows.length === 1) {
+    const r = rows[0]!;
+    const title = q.groupBy ? who(r) : s.who || "The IPL";
+    const order = [lead, ...GIST, ...stats].filter((c, i, all) => stats.includes(c) && r[c] != null && all.indexOf(c) === i);
+    for (const n of [4, 3, 2, 1]) {
+      const line = `${put(title, about)}: ${order.slice(0, n).map((c) => said(c, r[c]!)).join(", ")}.`;
+      if (line.length <= 170) return line;
+    }
+    return null;
+  }
+  if (comparable(rows, q)) {
+    const own = q.groupBy && "own" in GROUP_BY[q.groupBy];
+    const key = seriesKeyOf(keys, ids);
+    if (!own || rows.length > 3 || !key) return null;
+    const named = inNamedOrder(rows, key, q);
+    return `${put(named.map(who).join(" vs "), about)} on ${words(lead)}: ${named.map((r) => cell(r[lead]!, false)).join(" to ")}.`;
+  }
+
+  const m = q.metric;
+  if (!m || !stats.includes(m)) return null;
+  const dir = q.dir ?? naturalDir(m);
+  const best = "rate" in METRICS[m]
+    ? `${dir === "desc" ? "Highest" : "Lowest"} ${words(m).replace(/^highest /, "")}`
+    : `${dir === "desc" ? "Most" : "Fewest"} ${words(m)}`;
+  const innings = q.groupBy === "player_innings" || q.groupBy === "team_innings";
+  const then = (METRICS[m] as { then?: string }).then;
+  const level = rows.filter((r) => r[m] === rows[0]![m] && (!then || r[then] === rows[0]![then]));
+  if (level.length > 3) return null;
+  const value = `${cell(rows[0]![m]!, false)}${innings && then ? `/${cell(rows[0]![then]!, false)}` : ""}`;
+  return `${put(best, innings && "in an innings", s.tail || !innings && "in the IPL", s.floor)}: ${LIST.format(level.map(who))}, ${value}.`;
+}
+
 // ── anything else ─────────────────────────────────────────────────────────────────────────────
 /** Below this a table is short enough to read; past it, a box finds a name in it. */
 const FINDABLE = 12;
@@ -568,7 +672,7 @@ function Ranked({ rows, q, act }: { rows: Row[]; q: Query; act?: Acts }) {
   };
   // Who a row is, in the words a person uses: an innings list names its batter or bowler.
   const who0 = q.groupBy === "team_innings" ? "team"
-    : q.groupBy === "player_innings" ? (roleOf(q) === "bowling" ? "bowler" : "batter")
+    : q.groupBy === "player_innings" || q.groupBy === "player_season" ? (roleOf(q) === "bowling" ? "bowler" : "batter")
     : q.groupBy === "player_of_match" ? "player" : q.groupBy;
   // A team's column is whichever side the question was about; to a reader it is just the team.
   const head = (c: string) => words(c === "name" ? who0 ?? c : c === "batting_team" || c === "bowling_team" ? "team" : c);

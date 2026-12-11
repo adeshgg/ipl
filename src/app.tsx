@@ -26,13 +26,9 @@ import {
 } from "./query";
 import { compile, qualifierFor, roleOf, settle } from "./sql";
 import { boot, type Db, type Row } from "./db";
-import { PEOPLE_SQL, classify, peopleFrom, type Classified, type People } from "./classify";
-import { Answer, comparable, show, words, type Acts } from "./views";
-
-type Scalar = string | number | boolean;
-/** `search` is what the user types; `label` is what the chip shows once they have picked. */
-interface Option { value: Scalar; label: string; search?: string }
-type Options = Partial<Record<FilterField, Option[]>>;
+import { PEOPLE_SQL, classify, peopleFrom, type Classified, type Note, type People } from "./classify";
+import { OPTION_SQL, fromSearch, optionsFrom, toSearch, type Option, type Options, type Scalar } from "./link";
+import { Answer, comparable, show, verdict, words, type Acts, type Namer } from "./views";
 
 const METRIC_IDS = Object.keys(METRICS) as MetricId[];
 
@@ -41,14 +37,15 @@ const EMPTY: Query = { filters: {}, groupBy: null, metric: null };
 const isEmpty = (q: Query) => !q.metric && !q.groupBy && !q.bySeason && Object.keys(q.filters).length === 0;
 
 /**
- * ponytail: JSON in the hash. A readable `#batter=kohli&over=19` shares better and is a codec's
- * worth of code — write it the day anyone reads one of these URLs rather than clicks it.
+ * The address is `?batter=virat-kohli&phase=death` (link.ts), which needs the lists of names, so
+ * it is read once they have loaded. Links shared before that were JSON in the hash, and those
+ * still open: the first write after reading one replaces it with the short form.
  *
  * A link can be hand-edited, so nothing in it is trusted: a name the vocabulary does not have, or
  * a chip holding the wrong kind of value, declines out loud instead of reaching the render.
  */
-const readUrl = (): { q: Query; bad?: string } => {
-  if (location.hash.length < 2) return { q: EMPTY };
+const readUrl = (names: Options): { q: Query; bad?: string } => {
+  if (location.hash.length < 2) return fromSearch(location.search, names);
   try {
     const raw = JSON.parse(decodeURIComponent(location.hash.slice(1))) as Query;
     const q: Query = { ...EMPTY, ...raw, filters: { ...raw.filters } };
@@ -71,53 +68,10 @@ const readUrl = (): { q: Query; bad?: string } => {
 };
 // replaceState, not pushState: a number chip writes on every keystroke, and nobody wants to
 // press back eleven times to undo typing "500".
-const writeUrl = (q: Query) =>
-  history.replaceState(null, "", isEmpty(q) ? location.pathname : `#${encodeURIComponent(JSON.stringify(q))}`);
+const writeUrl = (q: Query, names: Options) =>
+  history.replaceState(null, "", location.pathname + toSearch(q, names));
 
 // ── the options a chip can offer ──────────────────────────────────────────────────────────────
-/**
- * The five filters whose options are the data itself — 964 people, 15 franchises, 19 seasons,
- * the nationalities. Reading them out of the Parquet means no gazetteer file can fall out of step
- * with what the ETL actually wrote.
- */
-const OPTION_SQL = `
-  WITH people AS (
-    -- The title's disambiguator, "(Canada cricketer)", is not a name; the scorecard name beside it
-    -- already tells two people apart.
-    SELECT person_id, any_value(name) AS short,
-           regexp_replace(any_value(full_name), ' \\(.*\\)$', '') AS wiki,
-           count(*) FILTER (runs IS NOT NULL) AS batted,
-           count(*) FILTER (balls_bowled IS NOT NULL) AS bowled
-    FROM innings_player GROUP BY 1),
-  named AS (
-    -- Searching has to match both, because Cricsheet writes "V Suryavanshi" and Wikipedia
-    -- writes "Vaibhav Sooryavanshi", and a person may type either half of either one.
-    SELECT person_id, batted, bowled, coalesce(wiki, short) AS label,
-           CASE WHEN wiki IS NULL OR wiki = short THEN short ELSE wiki || ' (' || short || ')' END AS search
-    FROM people)
-  -- A person is offered in order of how much they played, so "jas" reaches Bumrah before a
-  -- one-match namesake; everything else is alphabetical.
-  SELECT 'batter' AS field, person_id AS value, label, search, batted AS played FROM named WHERE batted > 0
-  UNION ALL SELECT 'bowler', person_id, label, search, bowled FROM named WHERE bowled > 0
-  -- Anyone can field, so everyone is offered, the most-capped first.
-  UNION ALL SELECT 'fielder', person_id, label, search, batted + bowled FROM named
-  UNION ALL SELECT 'team', batting_team, batting_team, batting_team, 0 FROM deliveries GROUP BY 2
-  UNION ALL SELECT 'opponent', batting_team, batting_team, batting_team, 0 FROM deliveries GROUP BY 2
-  -- The grounds used most come first: Wankhede before Buffalo Park.
-  UNION ALL SELECT 'venue', venue, venue, venue, count(DISTINCT match_id) FROM deliveries GROUP BY 2
-  UNION ALL SELECT 'batter_nat', batter_nat, batter_nat, batter_nat, 0
-    FROM deliveries WHERE batter_nat IS NOT NULL GROUP BY 2
-  UNION ALL SELECT 'season', season::VARCHAR, season::VARCHAR, season::VARCHAR, 0
-    FROM deliveries GROUP BY 2
-  ORDER BY 1, 5 DESC, 3`;
-
-const optionsFrom = (rows: Row[]): Options => {
-  const out: Options = {};
-  for (const r of rows) (out[r.field as FilterField] ??= [])
-    .push({ value: String(r.value), label: String(r.label), search: String(r.search) });
-  return out;
-};
-
 const optionsFor = (field: FilterField, data: Options): Option[] => {
   const spec: FilterUi = FILTER_UI[field];
   if (spec.options) return spec.options.map((v) => ({ value: v, label: show(v) }));
@@ -149,6 +103,35 @@ const CHIP = {
     layout: { duration: 0.22, ease: [0.645, 0.045, 0.355, 1] },
   },
 } as const;
+
+/**
+ * Answer and skeleton trade places by crossfade: in a touch slower than out, so the new thing is
+ * never on screen under the old one for long. Opacity only, since a swap is not a gesture.
+ */
+const CROSSFADE = {
+  initial: { opacity: 0 },
+  animate: { opacity: 1, transition: { duration: 0.18, ease: [0.23, 1, 0.32, 1] } },
+  exit: { opacity: 0, transition: { duration: 0.12 } },
+} as const;
+
+/** Nineteen seasons of bars, none of them a number. Borders and spacing are the stat grid's own (ui.css). */
+const SKETCH = [35, 60, 45, 80, 55, 70, 40, 90, 65, 50, 75, 45, 85, 60, 35, 70, 55, 80, 50];
+
+/** Holds the answer's place while a question is worked out, shaped like any answer, saying nothing. */
+function Skeleton() {
+  return (
+    <motion.div className="sk" aria-hidden {...CROSSFADE}>
+      <p className="sk-meta"><i /></p>
+      <h2><i /></h2>
+      <dl>
+        {[0, 1, 2, 3, 4, 5, 6].map((n) => (
+          <div key={n} className={n === 0 ? "lead" : ""}><dt><i /></dt><dd><i /></dd></div>
+        ))}
+      </dl>
+      <div className="sk-bars">{SKETCH.map((h, n) => <i key={n} style={{ height: `${h}%` }} />)}</div>
+    </motion.div>
+  );
+}
 
 function Chip({ name, id, onRemove, children }: { name: string; id: string; onRemove: () => void; children: ReactNode }) {
   return (
@@ -334,6 +317,68 @@ function Report({ question, q }: { question: string; q: Query | null }) {
   );
 }
 
+/**
+ * What leaves the page: a link, and a line to go with it. The link is the URL, because the query
+ * lives in the address (decision 7, link.ts). The line is `verdict`, where every number is a cell of the rows,
+ * and when the answer has no good sentence (a chart, a filter it cannot word) it says what was
+ * typed, and failing that says nothing about the numbers at all. X counts a link as 23 characters,
+ * so 200 leaves the line room.
+ */
+const shareLine = (rows: Row[], q: Query, typed: string | undefined, name: Namer) => {
+  const said = verdict(rows, q, name);
+  const line = said ? `${said} Reviewed on Fan DRS`
+    : typed?.trim() ? `Fan DRS took a review on “${typed.trim()}”.` : "";
+  return line && line.length <= 200 ? line : "An IPL argument, reviewed ball by ball on Fan DRS.";
+};
+
+const SWAP = { duration: 0.16, ease: [0.23, 1, 0.32, 1] } as const;
+
+/**
+ * Share where there is a share sheet (a phone), and copy the link where there is not. "Link copied"
+ * takes the label's place for two seconds: the button has a fixed minimum width, so the swap moves
+ * nothing, and it is opacity and a few pixels, which reduced motion keeps as opacity.
+ * Posting on X is a plain link in a new tab: nothing is sent until the person presses Post there.
+ */
+function Share({ line }: { line: string }) {
+  const [note, setNote] = useState<"Link copied" | "Couldn’t copy" | null>(null);
+  const timer = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const url = location.href;
+  const share = async () => {
+    if (navigator.share) {
+      // Closing the sheet rejects with AbortError, which is a choice and not an error.
+      return void (await navigator.share({ title: "Fan DRS", text: line, url }).catch(() => {}));
+    }
+    const ok = (await navigator.clipboard?.writeText(url).then(() => true, () => false)) ?? false;
+    setNote(ok ? "Link copied" : "Couldn’t copy");
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setNote(null), 2000);
+  };
+  const intent = `https://x.com/intent/post?text=${encodeURIComponent(line)}&url=${encodeURIComponent(url)}`;
+  return (
+    <div className="share">
+      <button className="act" onClick={share} aria-label="Share this verdict">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span key={note ?? "share"} aria-hidden className="swap" transition={SWAP}
+                       initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+            <svg viewBox="0 0 16 16">
+              {note === "Link copied" ? <path d="m3 8.5 3.5 3.5L13 4.5" />
+                : note ? <path d="M4 4l8 8M12 4l-8 8" />
+                : <path d="M8 10V2M5 4.5 8 1.5l3 3M4.5 6.5h-1A1.5 1.5 0 0 0 2 8v5.5A1.5 1.5 0 0 0 3.5 15h9a1.5 1.5 0 0 0 1.5-1.5V8a1.5 1.5 0 0 0-1.5-1.5h-1" />}
+            </svg>
+            {note ?? "Share"}
+          </motion.span>
+        </AnimatePresence>
+        <span className="sr" role="status">{note ?? ""}</span>
+      </button>
+      <a className="act" href={intent} target="_blank" rel="noopener noreferrer">
+        Post on X
+        <svg viewBox="0 0 16 16" aria-hidden><path d="M5 11 11 5M6 4.5h5.5V10" /></svg>
+      </a>
+    </div>
+  );
+}
+
 // ── the theme ─────────────────────────────────────────────────────────────────────────────────
 type Theme = "light" | "dark";
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
@@ -382,34 +427,49 @@ let booting: Promise<Db> | null = null;
 const BOOT = ["downloading the database", "reading 19 seasons", "getting the chips ready"];
 
 /**
- * Where to start: ten questions, each a different thing the app can do, and together every kind
- * of answer — a stat line, a season chart, a comparison, a ranked table. Each is the object its own
+ * Where to start: twelve fan arguments, at least one of every kind of answer (docs/questions-to-try.md
+ * has them grouped) — a head-to-head, a comparison, a season chart, a ranked list, a split, a season
+ * record, a rivalry — chosen for the players fans argue about and the answers that draw the most. Each is the object its own
  * words classify to, built through `settle` so its defaults are the chips a typed question gets.
  * Ids as in cases.ts. The smoke test clicks the second and third; keep them where they are.
  */
-const KOHLI = "ba607b88";
+const KOHLI = "ba607b88", ROHIT = "740742ef", BUMRAH = "462411b3";
 const EXAMPLES: { text: string; view: string; q: Query }[] = [
-  { text: "CSK vs MI head to head", view: "rivalry",
-    q: { filters: { team: ["Chennai Super Kings"], opponent: ["Mumbai Indians"] }, groupBy: null, metric: null } },
+  { text: "Kohli vs Bumrah", view: "head to head",
+    q: { filters: { batter: [KOHLI], bowler: [BUMRAH] }, groupBy: null, metric: null } },
   { text: "Kohli vs Rohit strike rate over the seasons", view: "season by season",
-    q: { filters: { batter: [KOHLI, "740742ef"] }, groupBy: "batter", metric: "strike_rate", bySeason: true } },
+    q: { filters: { batter: [KOHLI, ROHIT] }, groupBy: "batter", metric: "strike_rate", bySeason: true } },
   { text: "Best bowlers against Kohli", view: "matchup",
     q: settle({ filters: { batter: [KOHLI] }, groupBy: "bowler", metric: null }) },
-  { text: "Bat or field after winning the toss at Chepauk", view: "the toss at a ground",
-    q: settle({ filters: { venue: ["MA Chidambaram Stadium"] }, groupBy: "toss_decision", metric: null }) },
-  { text: "Most runs each season", view: "orange caps",
-    q: settle({ filters: {}, groupBy: "batter", metric: "runs", bySeason: true }) },
-  { text: "Best bowling figures in an innings", view: "records",
-    q: settle({ filters: {}, groupBy: "player_innings", metric: "wickets" }) },
-  { text: "Bat or field after winning the toss", view: "the toss",
-    q: settle({ filters: {}, groupBy: "toss_decision", metric: null }) },
-  { text: "Kohli at the Chinnaswamy", view: "at a ground",
-    q: { filters: { batter: [KOHLI], venue: ["M Chinnaswamy Stadium"] }, groupBy: null, metric: null } },
-  { text: "Highest individual scores", view: "records",
-    q: settle({ filters: {}, groupBy: "player_innings", metric: "runs" }) },
-  { text: "Best bowling strike rate, min 500 balls", view: "balls per wicket",
-    q: settle({ filters: {}, groupBy: "bowler", metric: "bowling_strike_rate", having: { metric: "balls_bowled", min: 500 } }) },
+  { text: "Most sixes in a season", view: "season records",
+    q: settle({ filters: {}, groupBy: "player_season", metric: "sixes" }) },
+  { text: "Dhoni vs Pollard vs Russell strike rate at the death", view: "best finisher",
+    q: { filters: { phase: "death", batter: ["4a8a2e3b", "a757b0d8", "bbd41817"] }, groupBy: "batter", metric: "strike_rate" } },
+  { text: "Kohli in the powerplay vs the death", view: "phases",
+    q: { filters: { batter: [KOHLI] }, groupBy: "phase", metric: null } },
+  { text: "Bumrah economy by season", view: "Bumrah's 2026",
+    q: { filters: { bowler: [BUMRAH] }, groupBy: null, metric: "economy", bySeason: true } },
+  { text: "Gill vs Jaiswal vs Abhishek Sharma in the powerplay", view: "the next openers",
+    q: { filters: { phase: "powerplay", batter: ["b4b99816", "6c19c6e5", "f29185a1"] }, groupBy: "batter", metric: null } },
+  { text: "SKY against spin and pace", view: "can SKY play spin?",
+    q: { filters: { batter: ["271f83cd"] }, groupBy: "bowler_kind", metric: null } },
+  { text: "Best death-over economy, min 500 balls", view: "death bowling",
+    q: settle({ filters: { phase: "death" }, groupBy: "bowler", metric: "economy", having: { metric: "balls_bowled", min: 500 } }) },
+  { text: "Rinku Singh in the 20th over", view: "the last over",
+    q: { filters: { over: [20, 20], batter: ["0a509d6b"] }, groupBy: null, metric: null } },
+  { text: "CSK vs MI head to head", view: "rivalry",
+    q: { filters: { team: ["Chennai Super Kings"], opponent: ["Mumbai Indians"] }, groupBy: null, metric: null } },
 ];
+
+/** What the text box says beside an answer, or instead of one, with the other readings it offers. */
+function Said({ note, kind, set }: { note: Note; kind: string; set: (q: Query) => void }) {
+  return (
+    <p className={kind} role="status">
+      {note.text}{" "}
+      {note.tries?.map((t) => <span key={t.label}><button onClick={() => set(t.query)}>{t.label}</button>{" "}</span>)}
+    </p>
+  );
+}
 
 /** What one row of the answer means, said beside the row count. */
 const meansOf = (q: Query) =>
@@ -420,9 +480,8 @@ const meansOf = (q: Query) =>
 type Asked = { reading: true; text: string } | ({ reading: false; text: string; taken: string[] } & Classified);
 
 export function App() {
-  const [url] = useState(readUrl);
-  const [q, setQ] = useState<Query>(url.q);
-  const [broken, setBroken] = useState(url.bad);
+  const [q, setQ] = useState<Query>(EMPTY);
+  const [broken, setBroken] = useState<string>();
   const [db, setDb] = useState<Db | null>(null);
   const [status, setStatus] = useState(BOOT[0]!);
   /** How much of the database has arrived, 0 to 1. Real bytes, so the bar never runs ahead. */
@@ -441,7 +500,7 @@ export function App() {
   const fresh = useRef<string | null>(null);
 
   useEffect(() => {
-    const onPop = () => { const u = readUrl(); setQ(u.q); setBroken(u.bad); };
+    const onPop = () => { const u = readUrl(data); setQ(u.q); setBroken(u.bad); };
     // "/" reaches the text box from anywhere, as on every site with a search box worth using.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "/" || (e.target as HTMLElement).closest("input, select, textarea")) return;
@@ -452,14 +511,20 @@ export function App() {
     addEventListener("popstate", onPop);
     addEventListener("keydown", onKey);
     return () => { removeEventListener("popstate", onPop); removeEventListener("keydown", onKey); };
-  }, []);
+  }, [data]);
 
   useEffect(() => {
     (booting ??= boot(setStatus, setLoaded))
       .then(async (ready) => {
         setStatus(BOOT[2]!);
-        setData(optionsFrom(await ready.query(OPTION_SQL)));
+        const options = optionsFrom(await ready.query(OPTION_SQL));
+        setData(options);
         setPeople(peopleFrom(await ready.query(PEOPLE_SQL)));
+        // The address names people, so it can only be read now; the question runs when `db` is set.
+        const link = readUrl(options);
+        setQ(link.q);
+        setBroken(link.bad);
+        if (!link.bad) writeUrl(link.q, options);
         setDb(ready);
       })
       .catch((e: Error) => setFailed(e.message));
@@ -499,7 +564,7 @@ export function App() {
   }, [q]);
 
   // Any chip edit is a new question, so whatever the text box said about the last one is stale.
-  const set = (next: Query) => { writeUrl(next); setQ(next); setAsked(null); setBroken(undefined); };
+  const set = (next: Query) => { writeUrl(next, data); setQ(next); setAsked(null); setBroken(undefined); };
   /** Decision 14: typing replaces everything. There is no merge, so there is nothing to get wrong. */
   const ask = async (text: string) => {
     if (!text.trim()) return;
@@ -517,7 +582,7 @@ export function App() {
     if (!asked || asked.reading) return;
     const taken = [...asked.taken, key];
     const next = asked.accept(taken);
-    writeUrl(next);
+    writeUrl(next, data);
     setQ(next);
     setAsked({ ...asked, taken, maybe: asked.maybe.filter((m) => m.key !== key) });
   };
@@ -601,7 +666,23 @@ export function App() {
       (spec.splitBy === "season" ? !q.bySeason : q.groupBy !== spec.splitBy));
 
   const read = asked && !asked.reading ? asked : null;
+  /** A person's full name, from the same options the chips offer. Everyone can be a fielder or a player of the match. */
+  const name: Namer = (field, id) => data[field as FilterField]?.find((o) => o.value === id)?.label;
   const busy = Boolean(asked?.reading) || pending != null;
+
+  // The answer on screen is stale while the text box is reading, and while a query is still out
+  // for the question the chips now hold — a chip edit, a link, back, a typed question that has
+  // been read. `result.q` is the question the rows answer; an empty question has no result.
+  const waiting = Boolean(db) && (Boolean(asked?.reading) || (isEmpty(q) ? result != null : result?.q !== q));
+  // A chip edit answers in milliseconds and must not flash; only a wait people can feel gets the
+  // skeleton. Until then the old answer stays, because nothing is yet in its place.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setTimeout(() => setLate(true), 150);
+    return () => { clearTimeout(t); setLate(false); };
+  }, [waiting]);
+  const hold = waiting && late;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -619,17 +700,18 @@ export function App() {
             set(EMPTY);
             if (askBox.current) askBox.current.value = "";
             askBox.current?.focus();
-          }}><span className="mark" aria-hidden />AskCric</a>
+          }}><img className="mark" src="/logo.png" alt="" width={32} height={32} />Fan DRS</a>
           <span className="meta">IPL 2008–2026<ThemeToggle /></span>
         </div>
       </header>
 
       <main className="sheet">
         <div className="col">
-          <h1 id="ask-title">Every IPL ball since 2008. <span>Ask it plainly.</span></h1>
+          <h1 id="ask-title">Every IPL ball since 2008. <span>Take a review.</span></h1>
           <p className="lede">
-            Type a question in plain English. It becomes a row of chips you can read and correct,
-            and the answer is worked out in your browser from the ball-by-ball record.
+            Type the argument in plain English: Kohli or Rohit, Bumrah at the death, MI against CSK.
+            It becomes a row of chips you can read and correct, and the verdict is worked out on your
+            device from the ball-by-ball record.
           </p>
 
           <form className="ask" onSubmit={(e) => {
@@ -729,7 +811,10 @@ export function App() {
             )}
           </div>
 
-          <section className="answer-area" aria-label="the answer">
+          <section className="answer-area" aria-label="the answer" aria-busy={hold}>
+          <AnimatePresence initial={false}>
+          {hold ? <Skeleton key="wait" /> : (
+          <motion.div key="answer" {...CROSSFADE}>
           {/* Everything the app has to admit sits in one place, above whatever it answered. */}
           {read?.error && (
             <p className="hint" role="status">
@@ -743,6 +828,8 @@ export function App() {
               <button onClick={() => retype(read.text.replace(u.word, u.canonical))}>ask about {u.canonical}</button>
             </p>
           ))}
+          {read?.declined && <Said note={read.declined} kind="hint decline" set={set} />}
+          {read?.notes.map((n) => <Said key={n.text} note={n} kind="hint" set={set} />)}
           {pooled && (
             <p className="hint">
               {(pooled.v as Scalar[]).length} {words(pooled.f)}s are added together into one row.{" "}
@@ -778,7 +865,7 @@ export function App() {
               )}
               <p>
                 {pending ? "Your question runs the moment the data is in." :
-                  "The first visit downloads about 9MB (the database and all 19 seasons), and then every answer is instant."}
+                  "Fan DRS runs on your device. The first visit downloads the whole IPL record, about 9MB, once. After that every answer takes a few milliseconds, and the numbers never leave your browser."}
               </p>
             </div>
           )}
@@ -786,9 +873,10 @@ export function App() {
           {db && isEmpty(q) && (
             <div className="empty">
               <p>
-                {read ? "Nothing in that question fits the vocabulary yet, so nothing ran. Build it out of " +
+                {read?.declined ? "Nothing ran. Build it out of chips instead, or start from one of these:"
+                  : read ? "Nothing in that question fits the vocabulary yet, so nothing ran. Build it out of " +
                         "chips instead. This is exactly the question worth telling us about. Or start from one of these:"
-                      : "Ask a question above, or build one out of chips. A few to start from:"}
+                      : "Type an argument above, or build one out of chips. A few that fans are having right now:"}
               </p>
               <ul className="examples">
                 {EXAMPLES.map((x) => (
@@ -809,10 +897,17 @@ export function App() {
                     means={meansOf(result.q)} act={act} />
           )}
 
+          {result?.rows && (
+            <Share key={JSON.stringify(result.q)} line={shareLine(result.rows, result.q, read?.text, name)} />
+          )}
+
           {/* Anything that ran can be wrong, and a question that fits nothing is the one most worth hearing. */}
           {db && (result?.rows || (read && isEmpty(q))) && (
             <Report question={read?.text ?? ""} q={isEmpty(q) ? null : q} />
           )}
+          </motion.div>
+          )}
+          </AnimatePresence>
           </section>
 
           {/* ODC-BY asks for attribution wherever the data is used in public. */}
