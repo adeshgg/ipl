@@ -37,6 +37,15 @@ const SHORT_FORMS: Record<string, string> = {
   rabada: "Kagiso Rabada", cummins: "Pat Cummins", shami: "Mohammed Shami", siraj: "Mohammed Siraj",
   gill: "Shubman Gill", sehwag: "Virender Sehwag", tendulkar: "Sachin Tendulkar",
   gilchrist: "Adam Gilchrist",
+  // What fans call them. Only names no other word in a question can be: "sky" is Suryakumar, "ash"
+  // is left out because it is Ashwin and Ashton Turner both. "kl" is KL Rahul; the data also holds
+  // a KL Nagarkoti, whom nobody calls that.
+  sky: "Suryakumar Yadav", abd: "AB de Villiers", "mr 360": "AB de Villiers", thala: "MS Dhoni",
+  mahi: "MS Dhoni", msd: "MS Dhoni", hitman: "Rohit Sharma", jaddu: "Ravindra Jadeja",
+  bhuvi: "Bhuvneshwar Kumar", gabbar: "Shikhar Dhawan", "universe boss": "Chris Gayle",
+  maxi: "Glenn Maxwell", russ: "Andre Russell", yuzi: "Yuzvendra Chahal", kl: "KL Rahul",
+  dk: "Dinesh Karthik", jos: "Jos Buttler", "king kohli": "Virat Kohli", chiku: "Virat Kohli",
+  nkr: "Nitish Kumar Reddy", stokesy: "Ben Stokes", hettie: "Shimron Hetmyer",
 };
 
 /**
