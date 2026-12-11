@@ -536,6 +536,100 @@ function Bars({ rows, metric, label, then, tint }: {
   );
 }
 
+// ── the answer in a sentence ──────────────────────────────────────────────────────────────────
+/** A person's full name from their id, or undefined. `app.tsx` has them, as the options the chips offer. */
+export type Namer = (field: string, id: string) => string | undefined;
+
+const LIST = new Intl.ListFormat("en");
+const WHEN: Record<string, string> = {
+  powerplay: "in the powerplay", middle: "in the middle overs", death: "at the death",
+  league: "in league games", playoffs: "in the playoffs", final: "in the final",
+};
+/** Statistics a fan reaches for first, so a four-figure line says who was out and not only how many fours. */
+const GIST: MetricId[] = ["runs", "balls_faced", "dismissals", "strike_rate", "wickets", "runs_conceded", "economy", "matches", "wins", "losses"];
+
+/**
+ * What the filters say, in words: who the answer is about, and what it holds under. It is null for
+ * any filter without a sentence here (a left-arm bowler, an over) and for a player filter beside a
+ * group, where the statistic is that player's and not the row's. A half-described question is a
+ * verdict about a different question, and a sentence is worth sharing only if it is the right one.
+ */
+function scope(q: Query, name: Namer) {
+  const f = q.filters as Record<string, unknown>;
+  if (Object.keys(f).some((k) => !["batter", "bowler", "team", "opponent", "venue", "season", "stage", "phase"].includes(k))) return null;
+  // The filter a group splits holds the rows' own names, so it is not said twice.
+  const BAD = "\0";
+  const said = (k: string) => (q.groupBy === k ? [] : [f[k] ?? []].flat())
+    .map((v) => (k === "batter" || k === "bowler" ? name(k, String(v)) ?? BAD : String(v)));
+  const [batter, bowler, team, opponent, venue, season] = ["batter", "bowler", "team", "opponent", "venue", "season"].map(said);
+  const players = [batter, bowler].filter((p) => p!.length).map((p) => LIST.format(p!));
+  if (q.groupBy && players.length) return null;
+  const sides = q.groupBy || players.length;
+  const who = sides ? players.join(" vs ") : [team, opponent].filter((s) => s!.length).map((s) => LIST.format(s!)).join(" vs ");
+  const tail = [
+    sides && team!.length && `for ${LIST.format(team!)}`,
+    sides && opponent!.length && `against ${LIST.format(opponent!)}`,
+    venue!.length && `at ${LIST.format(venue!)}`,
+    season!.length && `in ${LIST.format(season!)}`,
+    WHEN[f.stage as string], WHEN[f.phase as string],
+  ].filter(Boolean).join(" ");
+  // A floor changes who can top the list: 6.58 an over is the best economy among those who bowled 500 balls.
+  const floor = q.having ? `with at least ${q.having.min} ${words(q.having.metric)}` : "";
+  return `${who}${tail}`.includes(BAD) ? null : { who, tail, floor };
+}
+
+/**
+ * One line for the answer on screen, for sharing: "Virat Kohli vs Jasprit Bumrah: runs 159, balls
+ * faced 108, ...", "Most sixes in the IPL: Chris Gayle, 357.". Every number is a cell the answer
+ * shows, formatted as it shows it. Null when there is no honest line: a chart, a filter the line
+ * cannot word, more than three rows to compare, a tie among too many.
+ */
+export function verdict(rows: Row[], q: Query, name: Namer): string | null {
+  const s = scope(q, name);
+  if (!s || !rows.length || q.bySeason) return null;
+  const { keys, ids, stats } = columnsOf(rows, q);
+  const lead = leadOf(stats, q);
+  const field = { batter: "batter", bowler: "bowler", fielder: "fielder", player_of_match: "fielder",
+                  player_innings: roleOf(q) === "bowling" ? "bowler" : "batter" }[q.groupBy as string];
+  // A person's id sits under whatever the grain calls it: "batter", or "person_id" at the innings grain.
+  const idColumn = ["person_id", "batter", "bowler", "fielder", "player_of_match"].find((c) => keys.includes(c));
+  const who = (r: Row) => (field && idColumn ? name(field, String(r[idColumn])) : undefined) ??
+    titleOf(r, keys.filter((k) => !ids.includes(k) && !["season", "opponent", "match_id", "innings"].includes(k)));
+  const put = (...parts: (string | false)[]) => parts.filter(Boolean).join(" ");
+  const about = put(s.tail, s.floor);
+
+  if (rows.length === 1) {
+    const r = rows[0]!;
+    const title = q.groupBy ? who(r) : s.who || "The IPL";
+    const order = [lead, ...GIST, ...stats].filter((c, i, all) => stats.includes(c) && r[c] != null && all.indexOf(c) === i);
+    for (const n of [4, 3, 2, 1]) {
+      const line = `${put(title, about)}: ${order.slice(0, n).map((c) => `${words(c)} ${cell(r[c]!, false)}`).join(", ")}.`;
+      if (line.length <= 170) return line;
+    }
+    return null;
+  }
+  if (comparable(rows, q)) {
+    const own = q.groupBy && "own" in GROUP_BY[q.groupBy];
+    const key = seriesKeyOf(keys, ids);
+    if (!own || rows.length > 3 || !key) return null;
+    const named = inNamedOrder(rows, key, q);
+    return `${put(named.map(who).join(" vs "), about)} on ${words(lead)}: ${named.map((r) => cell(r[lead]!, false)).join(" to ")}.`;
+  }
+
+  const m = q.metric;
+  if (!m || !stats.includes(m)) return null;
+  const dir = q.dir ?? naturalDir(m);
+  const best = "rate" in METRICS[m]
+    ? `${dir === "desc" ? "Highest" : "Lowest"} ${words(m).replace(/^highest /, "")}`
+    : `${dir === "desc" ? "Most" : "Fewest"} ${words(m)}`;
+  const innings = q.groupBy === "player_innings" || q.groupBy === "team_innings";
+  const then = (METRICS[m] as { then?: string }).then;
+  const level = rows.filter((r) => r[m] === rows[0]![m] && (!then || r[then] === rows[0]![then]));
+  if (level.length > 3) return null;
+  const value = `${cell(rows[0]![m]!, false)}${innings && then ? `/${cell(rows[0]![then]!, false)}` : ""}`;
+  return `${put(best, innings && "in an innings", s.tail || !innings && "in the IPL", s.floor)}: ${LIST.format(level.map(who))}, ${value}.`;
+}
+
 // ── anything else ─────────────────────────────────────────────────────────────────────────────
 /** Below this a table is short enough to read; past it, a box finds a name in it. */
 const FINDABLE = 12;

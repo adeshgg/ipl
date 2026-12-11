@@ -703,6 +703,39 @@ th[aria-sort="ascending"] .sort::after { content: " ↑"; }
   .report button:hover { color: var(--ink); }
 }
 
+/* What to do with an answer once it is right: take it somewhere. Both are one control, a bordered
+   button, so a link to X and a button that copies read as the pair they are. */
+.share { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 3rem 0 0; }
+.share + .report { margin-top: 1.25rem; }
+.act {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  padding: 0 0.875rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+  transition: transform 120ms var(--ease-out), background-color 150ms ease, border-color 150ms ease;
+}
+.act:active { transform: scale(0.97); }
+.act svg { flex: none; width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* A fixed width, so "Link copied" taking the place of "Share" moves nothing beside it. */
+.share button.act { min-width: 8.25rem; }
+.act .swap { display: inline-flex; align-items: center; gap: 0.5rem; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (hover: hover) and (pointer: fine) {
+  .act:hover { background: var(--raised); border-color: var(--faint); }
+}
+@media (pointer: coarse) { .act { min-height: 44px; } }
+
 /* The one line the licence asks for, at the foot of the sheet and no louder than it must be. */
 .credit { margin: auto 0 0; padding-top: 5rem; color: var(--faint); font-size: 0.75rem; }
 .credit a { color: inherit; }
@@ -723,6 +756,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
-  button:active:not(:disabled) { transform: none; }
+  button:active:not(:disabled), .act:active { transform: none; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }

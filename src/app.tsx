@@ -27,7 +27,7 @@ import {
 import { compile, qualifierFor, roleOf, settle } from "./sql";
 import { boot, type Db, type Row } from "./db";
 import { PEOPLE_SQL, classify, peopleFrom, type Classified, type People } from "./classify";
-import { Answer, comparable, show, words, type Acts } from "./views";
+import { Answer, comparable, show, verdict, words, type Acts, type Namer } from "./views";
 
 type Scalar = string | number | boolean;
 /** `search` is what the user types; `label` is what the chip shows once they have picked. */
@@ -334,6 +334,68 @@ function Report({ question, q }: { question: string; q: Query | null }) {
   );
 }
 
+/**
+ * What leaves the page: a link, and a line to go with it. The link is the URL, because the query
+ * lives in the hash (decision 7). The line is `verdict`, where every number is a cell of the rows,
+ * and when the answer has no good sentence (a chart, a filter it cannot word) it says what was
+ * typed, and failing that says nothing about the numbers at all. X counts a link as 23 characters,
+ * so 200 leaves the line room.
+ */
+const shareLine = (rows: Row[], q: Query, typed: string | undefined, name: Namer) => {
+  const said = verdict(rows, q, name);
+  const line = said ? `${said} Reviewed on Fan DRS`
+    : typed?.trim() ? `Fan DRS took a review on “${typed.trim()}”.` : "";
+  return line && line.length <= 200 ? line : "An IPL argument, reviewed ball by ball on Fan DRS.";
+};
+
+const SWAP = { duration: 0.16, ease: [0.23, 1, 0.32, 1] } as const;
+
+/**
+ * Share where there is a share sheet (a phone), and copy the link where there is not. "Link copied"
+ * takes the label's place for two seconds: the button has a fixed minimum width, so the swap moves
+ * nothing, and it is opacity and a few pixels, which reduced motion keeps as opacity.
+ * Posting on X is a plain link in a new tab: nothing is sent until the person presses Post there.
+ */
+function Share({ line }: { line: string }) {
+  const [note, setNote] = useState<"Link copied" | "Couldn’t copy" | null>(null);
+  const timer = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const url = location.href;
+  const share = async () => {
+    if (navigator.share) {
+      // Closing the sheet rejects with AbortError, which is a choice and not an error.
+      return void (await navigator.share({ title: "Fan DRS", text: line, url }).catch(() => {}));
+    }
+    const ok = (await navigator.clipboard?.writeText(url).then(() => true, () => false)) ?? false;
+    setNote(ok ? "Link copied" : "Couldn’t copy");
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setNote(null), 2000);
+  };
+  const intent = `https://x.com/intent/post?text=${encodeURIComponent(line)}&url=${encodeURIComponent(url)}`;
+  return (
+    <div className="share">
+      <button className="act" onClick={share} aria-label="Share this verdict">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span key={note ?? "share"} aria-hidden className="swap" transition={SWAP}
+                       initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+            <svg viewBox="0 0 16 16">
+              {note === "Link copied" ? <path d="m3 8.5 3.5 3.5L13 4.5" />
+                : note ? <path d="M4 4l8 8M12 4l-8 8" />
+                : <path d="M8 10V2M5 4.5 8 1.5l3 3M4.5 6.5h-1A1.5 1.5 0 0 0 2 8v5.5A1.5 1.5 0 0 0 3.5 15h9a1.5 1.5 0 0 0 1.5-1.5V8a1.5 1.5 0 0 0-1.5-1.5h-1" />}
+            </svg>
+            {note ?? "Share"}
+          </motion.span>
+        </AnimatePresence>
+        <span className="sr" role="status">{note ?? ""}</span>
+      </button>
+      <a className="act" href={intent} target="_blank" rel="noopener noreferrer">
+        Post on X
+        <svg viewBox="0 0 16 16" aria-hidden><path d="M5 11 11 5M6 4.5h5.5V10" /></svg>
+      </a>
+    </div>
+  );
+}
+
 // ── the theme ─────────────────────────────────────────────────────────────────────────────────
 type Theme = "light" | "dark";
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
@@ -601,6 +663,8 @@ export function App() {
       (spec.splitBy === "season" ? !q.bySeason : q.groupBy !== spec.splitBy));
 
   const read = asked && !asked.reading ? asked : null;
+  /** A person's full name, from the same options the chips offer. Everyone can be a fielder or a player of the match. */
+  const name: Namer = (field, id) => data[field as FilterField]?.find((o) => o.value === id)?.label;
   const busy = Boolean(asked?.reading) || pending != null;
 
   return (
@@ -619,17 +683,18 @@ export function App() {
             set(EMPTY);
             if (askBox.current) askBox.current.value = "";
             askBox.current?.focus();
-          }}><span className="mark" aria-hidden />AskCric</a>
+          }}><span className="mark" aria-hidden />Fan DRS</a>
           <span className="meta">IPL 2008–2026<ThemeToggle /></span>
         </div>
       </header>
 
       <main className="sheet">
         <div className="col">
-          <h1 id="ask-title">Every IPL ball since 2008. <span>Ask it plainly.</span></h1>
+          <h1 id="ask-title">Every IPL ball since 2008. <span>Take a review.</span></h1>
           <p className="lede">
-            Type a question in plain English. It becomes a row of chips you can read and correct,
-            and the answer is worked out in your browser from the ball-by-ball record.
+            Type the argument in plain English: Kohli or Rohit, Bumrah at the death, MI against CSK.
+            It becomes a row of chips you can read and correct, and the verdict is worked out on your
+            device from the ball-by-ball record.
           </p>
 
           <form className="ask" onSubmit={(e) => {
@@ -778,7 +843,7 @@ export function App() {
               )}
               <p>
                 {pending ? "Your question runs the moment the data is in." :
-                  "The first visit downloads about 9MB (the database and all 19 seasons), and then every answer is instant."}
+                  "Fan DRS runs on your device. The first visit downloads the whole IPL record, about 9MB, once. After that every answer takes a few milliseconds, and the numbers never leave your browser."}
               </p>
             </div>
           )}
@@ -807,6 +872,10 @@ export function App() {
           {result?.rows && (
             <Answer rows={result.rows} q={result.q} trend={result.trend} total={result.total}
                     means={meansOf(result.q)} act={act} />
+          )}
+
+          {result?.rows && (
+            <Share key={JSON.stringify(result.q)} line={shareLine(result.rows, result.q, read?.text, name)} />
           )}
 
           {/* Anything that ran can be wrong, and a question that fits nothing is the one most worth hearing. */}
