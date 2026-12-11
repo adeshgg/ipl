@@ -1,4 +1,6 @@
-# AskCric v2 — working agreement
+# Fan DRS — working agreement
+
+The app was called AskCric v2 until its public launch (2026-12); older notes and commits use that name.
 
 Ask questions about 19 seasons of IPL in plain English. One text box instead of twenty filtered
 pages.

@@ -18,4 +18,4 @@ jobs:
       # Not etl (needs the git-ignored data/raw) nor eval (calls a network service).
       - run: pnpm smoke
         env:
-          CHROME: /usr/bin/google-chrome
+          CHROME_PATH: /usr/bin/google-chrome

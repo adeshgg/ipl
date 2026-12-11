@@ -5,14 +5,14 @@
  * returns the same number after going through duckdb-wasm, React and the URL — which is the part
  * no amount of type-checking can tell you, and the part that was shipped unverified once already.
  *
- * It drives the Chrome that is already installed (CHROME or CHROME_PATH overrides), so there is no
+ * It drives the Chrome that is already installed (CHROME_PATH overrides), so there is no
  * second browser to download. SMOKE_PORT moves the preview server off 4173.
  */
 import { preview } from "vite";
 import puppeteer from "puppeteer-core";
 import type { Query } from "./query";
 
-const CHROME = process.env.CHROME ?? process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const KOHLI = "ba607b88", ROHIT = "740742ef";
 const link = (q: Partial<Query>) =>
   `#${encodeURIComponent(JSON.stringify({ filters: {}, groupBy: null, metric: null, ...q }))}`;

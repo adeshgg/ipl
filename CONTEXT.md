@@ -1,6 +1,6 @@
 # CONTEXT
 
-Shared vocabulary for AskCric v2. Glossary only — no design decisions, no implementation.
+Shared vocabulary for Fan DRS (was AskCric v2). Glossary only — no design decisions, no implementation.
 If a term here conflicts with how code or conversation uses it, the term is wrong or the code is;
 resolve it and update this file.
 

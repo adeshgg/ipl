@@ -1,4 +1,4 @@
-# AskCric v2 — decision record
+# Fan DRS (was AskCric v2) — decision record
 
 Design settled 2026-09-19. Build order steps 1–3 done 2026-09-20, steps 4–6 2026-09-23. All six
 are done; the next thing is to use it. This file records what was decided and why; `CONTEXT.md` holds the vocabulary, `docs/adr/`
