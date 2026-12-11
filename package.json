@@ -2,6 +2,11 @@
   "name": "askcric-v2",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "description": "Ask questions about 19 seasons of IPL in plain English.",
   "scripts": {
