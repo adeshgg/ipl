@@ -251,7 +251,7 @@ await page.evaluate(() => { (window as unknown as { alive: boolean }).alive = tr
 await page.click(".brand");
 await wait(".empty");
 check("the logo clears the question without reloading",
-  await page.evaluate(() => (window as unknown as { alive?: boolean }).alive === true && location.hash === ""));
+  await page.evaluate(() => (window as unknown as { alive?: boolean }).alive === true && location.href === location.origin + "/"));
 const before = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 await page.click(".theme");
 await page.waitForFunction((b) => getComputedStyle(document.body).backgroundColor !== b, { timeout: 5_000 }, before).catch(() => {});
@@ -326,7 +326,7 @@ await wait(".share button.act");
 check("the share button renders on an answer", Boolean(await page.$(".share button.act")));
 await page.click(".share button.act");
 await page.waitForFunction(() => document.querySelector(".share [role=status]")?.textContent === "Link copied", { timeout: 5_000 }).catch(() => {});
-const copied = await page.evaluate(() => navigator.clipboard.readText().then((t) => t === location.href && t.includes("#")));
+const copied = await page.evaluate(() => navigator.clipboard.readText().then((t) => t === location.href && t.includes("?batter=")));
 check("with no share sheet, Share copies the link and says so",
   copied && (await page.$eval(".share [role=status]", (e) => e.textContent)) === "Link copied");
 const intent = new URL(await page.$eval(".share a.act", (a) => (a as HTMLAnchorElement).href));
@@ -335,6 +335,17 @@ check("Post on X carries the verdict and the encoded link",
   intent.origin + intent.pathname === "https://x.com/intent/post" && intent.searchParams.get("url") === where &&
   intent.searchParams.get("text") === "Virat Kohli vs Jasprit Bumrah: 159 runs, 108 balls faced, 5 dismissals, strike rate 147.22. Reviewed on Fan DRS" &&
   (await page.$eval(".share a.act", (a) => a.getAttribute("target"))) === "_blank", intent.search);
+// The address is short and readable: an old hash link opens and is rewritten to it, a new one opens
+// on the same answer, and a name nobody has declines rather than being dropped.
+const SHORT = base + "?batter=virat-kohli&bowler=jasprit-bumrah";
+check("the link is the short form, and Post on X carries it", where === SHORT && intent.searchParams.get("url") === SHORT, where);
+await open(SHORT);
+const named = await statLine();
+check("a link that names players opens their answer", digits(named.runs) === "159" && digits(named["balls faced"]) === "108", JSON.stringify(named));
+await open(base + "?batter=virat-kolhi&bowler=jasprit-bumrah");
+await wait(".decline");
+check("a name nobody has declines, naming it",
+  (await page.$eval(".decline", (e) => e.textContent!)).includes("virat-kolhi") && !(await page.$(".stat")));
 // A ranked list names its first row, with the number that row shows.
 await open(base + link({ groupBy: "batter", metric: "sixes", limit: 10 }));
 const gayle = await firstRow();

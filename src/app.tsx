@@ -27,12 +27,8 @@ import {
 import { compile, qualifierFor, roleOf, settle } from "./sql";
 import { boot, type Db, type Row } from "./db";
 import { PEOPLE_SQL, classify, peopleFrom, type Classified, type Note, type People } from "./classify";
+import { OPTION_SQL, fromSearch, optionsFrom, toSearch, type Option, type Options, type Scalar } from "./link";
 import { Answer, comparable, show, verdict, words, type Acts, type Namer } from "./views";
-
-type Scalar = string | number | boolean;
-/** `search` is what the user types; `label` is what the chip shows once they have picked. */
-interface Option { value: Scalar; label: string; search?: string }
-type Options = Partial<Record<FilterField, Option[]>>;
 
 const METRIC_IDS = Object.keys(METRICS) as MetricId[];
 
@@ -41,14 +37,15 @@ const EMPTY: Query = { filters: {}, groupBy: null, metric: null };
 const isEmpty = (q: Query) => !q.metric && !q.groupBy && !q.bySeason && Object.keys(q.filters).length === 0;
 
 /**
- * ponytail: JSON in the hash. A readable `#batter=kohli&over=19` shares better and is a codec's
- * worth of code — write it the day anyone reads one of these URLs rather than clicks it.
+ * The address is `?batter=virat-kohli&phase=death` (link.ts), which needs the lists of names, so
+ * it is read once they have loaded. Links shared before that were JSON in the hash, and those
+ * still open: the first write after reading one replaces it with the short form.
  *
  * A link can be hand-edited, so nothing in it is trusted: a name the vocabulary does not have, or
  * a chip holding the wrong kind of value, declines out loud instead of reaching the render.
  */
-const readUrl = (): { q: Query; bad?: string } => {
-  if (location.hash.length < 2) return { q: EMPTY };
+const readUrl = (names: Options): { q: Query; bad?: string } => {
+  if (location.hash.length < 2) return fromSearch(location.search, names);
   try {
     const raw = JSON.parse(decodeURIComponent(location.hash.slice(1))) as Query;
     const q: Query = { ...EMPTY, ...raw, filters: { ...raw.filters } };
@@ -71,53 +68,10 @@ const readUrl = (): { q: Query; bad?: string } => {
 };
 // replaceState, not pushState: a number chip writes on every keystroke, and nobody wants to
 // press back eleven times to undo typing "500".
-const writeUrl = (q: Query) =>
-  history.replaceState(null, "", isEmpty(q) ? location.pathname : `#${encodeURIComponent(JSON.stringify(q))}`);
+const writeUrl = (q: Query, names: Options) =>
+  history.replaceState(null, "", location.pathname + toSearch(q, names));
 
 // ── the options a chip can offer ──────────────────────────────────────────────────────────────
-/**
- * The five filters whose options are the data itself — 964 people, 15 franchises, 19 seasons,
- * the nationalities. Reading them out of the Parquet means no gazetteer file can fall out of step
- * with what the ETL actually wrote.
- */
-const OPTION_SQL = `
-  WITH people AS (
-    -- The title's disambiguator, "(Canada cricketer)", is not a name; the scorecard name beside it
-    -- already tells two people apart.
-    SELECT person_id, any_value(name) AS short,
-           regexp_replace(any_value(full_name), ' \\(.*\\)$', '') AS wiki,
-           count(*) FILTER (runs IS NOT NULL) AS batted,
-           count(*) FILTER (balls_bowled IS NOT NULL) AS bowled
-    FROM innings_player GROUP BY 1),
-  named AS (
-    -- Searching has to match both, because Cricsheet writes "V Suryavanshi" and Wikipedia
-    -- writes "Vaibhav Sooryavanshi", and a person may type either half of either one.
-    SELECT person_id, batted, bowled, coalesce(wiki, short) AS label,
-           CASE WHEN wiki IS NULL OR wiki = short THEN short ELSE wiki || ' (' || short || ')' END AS search
-    FROM people)
-  -- A person is offered in order of how much they played, so "jas" reaches Bumrah before a
-  -- one-match namesake; everything else is alphabetical.
-  SELECT 'batter' AS field, person_id AS value, label, search, batted AS played FROM named WHERE batted > 0
-  UNION ALL SELECT 'bowler', person_id, label, search, bowled FROM named WHERE bowled > 0
-  -- Anyone can field, so everyone is offered, the most-capped first.
-  UNION ALL SELECT 'fielder', person_id, label, search, batted + bowled FROM named
-  UNION ALL SELECT 'team', batting_team, batting_team, batting_team, 0 FROM deliveries GROUP BY 2
-  UNION ALL SELECT 'opponent', batting_team, batting_team, batting_team, 0 FROM deliveries GROUP BY 2
-  -- The grounds used most come first: Wankhede before Buffalo Park.
-  UNION ALL SELECT 'venue', venue, venue, venue, count(DISTINCT match_id) FROM deliveries GROUP BY 2
-  UNION ALL SELECT 'batter_nat', batter_nat, batter_nat, batter_nat, 0
-    FROM deliveries WHERE batter_nat IS NOT NULL GROUP BY 2
-  UNION ALL SELECT 'season', season::VARCHAR, season::VARCHAR, season::VARCHAR, 0
-    FROM deliveries GROUP BY 2
-  ORDER BY 1, 5 DESC, 3`;
-
-const optionsFrom = (rows: Row[]): Options => {
-  const out: Options = {};
-  for (const r of rows) (out[r.field as FilterField] ??= [])
-    .push({ value: String(r.value), label: String(r.label), search: String(r.search) });
-  return out;
-};
-
 const optionsFor = (field: FilterField, data: Options): Option[] => {
   const spec: FilterUi = FILTER_UI[field];
   if (spec.options) return spec.options.map((v) => ({ value: v, label: show(v) }));
@@ -336,7 +290,7 @@ function Report({ question, q }: { question: string; q: Query | null }) {
 
 /**
  * What leaves the page: a link, and a line to go with it. The link is the URL, because the query
- * lives in the hash (decision 7). The line is `verdict`, where every number is a cell of the rows,
+ * lives in the address (decision 7, link.ts). The line is `verdict`, where every number is a cell of the rows,
  * and when the answer has no good sentence (a chart, a filter it cannot word) it says what was
  * typed, and failing that says nothing about the numbers at all. X counts a link as 23 characters,
  * so 200 leaves the line room.
@@ -497,9 +451,8 @@ const meansOf = (q: Query) =>
 type Asked = { reading: true; text: string } | ({ reading: false; text: string; taken: string[] } & Classified);
 
 export function App() {
-  const [url] = useState(readUrl);
-  const [q, setQ] = useState<Query>(url.q);
-  const [broken, setBroken] = useState(url.bad);
+  const [q, setQ] = useState<Query>(EMPTY);
+  const [broken, setBroken] = useState<string>();
   const [db, setDb] = useState<Db | null>(null);
   const [status, setStatus] = useState(BOOT[0]!);
   /** How much of the database has arrived, 0 to 1. Real bytes, so the bar never runs ahead. */
@@ -518,7 +471,7 @@ export function App() {
   const fresh = useRef<string | null>(null);
 
   useEffect(() => {
-    const onPop = () => { const u = readUrl(); setQ(u.q); setBroken(u.bad); };
+    const onPop = () => { const u = readUrl(data); setQ(u.q); setBroken(u.bad); };
     // "/" reaches the text box from anywhere, as on every site with a search box worth using.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "/" || (e.target as HTMLElement).closest("input, select, textarea")) return;
@@ -529,14 +482,20 @@ export function App() {
     addEventListener("popstate", onPop);
     addEventListener("keydown", onKey);
     return () => { removeEventListener("popstate", onPop); removeEventListener("keydown", onKey); };
-  }, []);
+  }, [data]);
 
   useEffect(() => {
     (booting ??= boot(setStatus, setLoaded))
       .then(async (ready) => {
         setStatus(BOOT[2]!);
-        setData(optionsFrom(await ready.query(OPTION_SQL)));
+        const options = optionsFrom(await ready.query(OPTION_SQL));
+        setData(options);
         setPeople(peopleFrom(await ready.query(PEOPLE_SQL)));
+        // The address names people, so it can only be read now; the question runs when `db` is set.
+        const link = readUrl(options);
+        setQ(link.q);
+        setBroken(link.bad);
+        if (!link.bad) writeUrl(link.q, options);
         setDb(ready);
       })
       .catch((e: Error) => setFailed(e.message));
@@ -576,7 +535,7 @@ export function App() {
   }, [q]);
 
   // Any chip edit is a new question, so whatever the text box said about the last one is stale.
-  const set = (next: Query) => { writeUrl(next); setQ(next); setAsked(null); setBroken(undefined); };
+  const set = (next: Query) => { writeUrl(next, data); setQ(next); setAsked(null); setBroken(undefined); };
   /** Decision 14: typing replaces everything. There is no merge, so there is nothing to get wrong. */
   const ask = async (text: string) => {
     if (!text.trim()) return;
@@ -594,7 +553,7 @@ export function App() {
     if (!asked || asked.reading) return;
     const taken = [...asked.taken, key];
     const next = asked.accept(taken);
-    writeUrl(next);
+    writeUrl(next, data);
     setQ(next);
     setAsked({ ...asked, taken, maybe: asked.maybe.filter((m) => m.key !== key) });
   };
