@@ -379,24 +379,20 @@ function Share({ line }: { line: string }) {
   );
 }
 
+// ponytail: read once at load, so rotating a phone keeps the placeholder it opened with. A long one is cut off on a phone.
+const narrow = matchMedia("(max-width: 40rem)");
+
 // ── the theme ─────────────────────────────────────────────────────────────────────────────────
 type Theme = "light" | "dark";
-const systemDark = matchMedia("(prefers-color-scheme: dark)");
-const themeNow = (): Theme =>
-  (document.documentElement.dataset.theme as Theme | undefined) ?? (systemDark.matches ? "dark" : "light");
+const themeNow = (): Theme => (document.documentElement.dataset.theme as Theme | undefined) ?? "light";
 
 /**
- * Follows the system until pressed, then remembers. The colours are all `light-dark()` in ui.css,
+ * Light until pressed, then remembers. The colours are all `light-dark()` in ui.css,
  * so a theme is one attribute on <html>, which index.html also sets before first paint. The swap
  * is a view transition — a crossfade where it exists, an instant change where it does not.
  */
 function ThemeToggle() {
   const [theme, setTheme] = useState(themeNow);
-  useEffect(() => {
-    const follow = () => setTheme(themeNow());
-    systemDark.addEventListener("change", follow);
-    return () => systemDark.removeEventListener("change", follow);
-  }, []);
   const next: Theme = theme === "dark" ? "light" : "dark";
   const flip = () => {
     const apply = () => {
@@ -721,7 +717,7 @@ export function App() {
             <label className="field">
               <span className="tag">Ask</span>
               <input ref={askBox} name="q" type="search" autoFocus autoComplete="off" aria-label="ask a question"
-                     aria-keyshortcuts="/" placeholder="Kohli against left-arm pace at the death" />
+                     aria-keyshortcuts="/" placeholder={narrow.matches ? "Kohli vs Bumrah" : "Kohli against left-arm pace at the death"} />
               <kbd aria-hidden>/</kbd>
             </label>
             <button type="submit" disabled={busy}>

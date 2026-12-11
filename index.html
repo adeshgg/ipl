@@ -7,8 +7,7 @@
     <title>Fan DRS: take a review on any IPL argument</title>
     <meta name="description" content="Take a review on any IPL argument. Fan DRS checks Kohli or Rohit, Bumrah at the death, MI against CSK ball by ball across 19 seasons, on your device." />
     <link rel="canonical" href="https://fan-drs.adeshgg.in/" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafaf8" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d0e10" />
+    <meta name="theme-color" content="#fafaf8" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Fan DRS" />
     <meta property="og:title" content="Fan DRS: take a review on any IPL argument" />
@@ -31,7 +30,8 @@
     <!-- Before any stylesheet or script: the saved theme, and the paper it paints on. Without these
          the browser shows its own white until ui.css arrives. The two colours are --bg in ui.css. -->
     <script>
-      try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
+      let t = "light"; try { if (localStorage.getItem("theme") === "dark") t = "dark"; } catch {}
+      document.documentElement.dataset.theme = t;
     </script>
     <style>
       html { color-scheme: light dark; background: light-dark(#fafaf8, #0d0e10); }
