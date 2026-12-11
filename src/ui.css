@@ -11,8 +11,8 @@
  * spinner would otherwise go.
  */
 :root {
-  /* Each colour is light-dark(paper, ink-dark): the system picks, unless the toggle has written
-     data-theme on <html> (index.html does it before first paint, so a reload never flashes). */
+  /* Each colour is light-dark(paper, ink-dark): index.html writes data-theme on <html> before
+     first paint: light, unless the toggle saved dark. So a reload never flashes. */
   color-scheme: light dark;
   --bg: light-dark(#fafaf8, #0d0e10);
   --panel: light-dark(#ffffff, #131417);
