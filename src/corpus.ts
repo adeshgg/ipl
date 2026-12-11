@@ -16,7 +16,7 @@
  */
 import { DuckDBInstance } from "@duckdb/node-api";
 import { CASES, CATEGORIES, byCategory } from "./cases";
-import { PEOPLE_SQL, peopleFrom } from "./classify";
+import { PEOPLE_SQL, classify, peopleFrom } from "./classify";
 import { lex, nearMisses } from "./lexer";
 import {
   FILTER_FIELDS, GROUP_BY, METRICS, naturalDir, grainOf,
@@ -95,6 +95,15 @@ for (const cs of CASES) {
     "season by season": [lx.bySeason, q.bySeason ?? false],
   };
   // Unsaid, a top-N is ten, or each season's leader; only a leaderboard applies it.
+  // The splits the lexer owns: the words say it, and the label's group says the same.
+  got["phase split"] = [lx.phaseSplit, q.groupBy === "phase"];
+  got["innings split"] = [lx.inningsSplit, q.groupBy === "innings"];
+  got["kind split"] = [lx.kindSplit, q.groupBy === "bowler_kind"];
+  got["season record"] = [lx.seasonRecord, q.groupBy === "player_season"];
+  got["sixes per ball"] = [lx.sixRate, q.metric === "balls_per_six"];
+  // Nothing in a question the vocabulary holds may read as a conflict or as a word that is nobody.
+  got.conflicts = [lx.conflicts, []];
+  got["unknown rival"] = [lx.rival, null];
   if (q.limit != null) got.top = [lx.limit ?? (q.bySeason ? 1 : 10), q.limit];
   // A superlative on a role, when the lexer hears one, must be the role the rows are.
   if (lx.ranked) got["ranked role"] = [lx.ranked, q.groupBy];
@@ -103,6 +112,30 @@ for (const cs of CASES) {
   for (const [k, [a, b]] of wrong) fail(cs.id, `the lexer read ${k} as ${JSON.stringify(a ?? null)}, labelled ${JSON.stringify(b ?? null)}`);
   if (!wrong.length) lexed++;
 }
+
+// A question marked `conflict` is one the lexer refuses on its own, before any model is asked.
+for (const cs of CASES)
+  if (cs.conflict && !lex(cs.q, people).conflicts.length) fail(cs.id, "the lexer found nothing to decline");
+
+// The text box with no network: `classify` falls back to the lexer's half, which is enough to check
+// everything the lexer owns — the splits, what it declines, what it says beside an answer.
+globalThis.fetch = () => Promise.reject(new Error("offline"));
+const said = async (text: string) => classify(text, people);
+const offline: [string, (c: Awaited<ReturnType<typeof said>>) => unknown][] = [
+  ["Pant strike rate for DC vs LSG", (c) => c.query.groupBy === "team" && c.query.filters.team?.length === 2 && c.notes.length === 1],
+  ["Starc economy in the powerplay vs death", (c) => c.query.groupBy === "phase" && !c.query.filters.phase],
+  ["Kohli strike rate chasing vs batting first", (c) => c.query.groupBy === "innings" && !c.query.filters.innings],
+  ["Kohli strike rate against spin vs pace", (c) => c.query.groupBy === "bowler_kind" && c.query.filters.batter?.length === 1],
+  ["Kohli or Rohit sixes per ball", (c) => c.query.metric === "balls_per_six"],
+  ["MI wins at Chepauk vs Wankhede", (c) => c.declined?.tries?.length === 2 && !c.query.groupBy],
+  ["Kohli runs in a season", (c) => c.declined?.text.startsWith("That asks for a list") === true],
+  ["Kohli vs zxqvb", (c) => c.notes.some((n) => n.text.includes("zxqvb"))],
+  ["most for MI in a season", (c) => c.declined?.text.startsWith("That asks for a list") === true],
+  ["Stokes runs, wickets, strike rate, economy", (c) => c.notes.length === 1 && c.notes[0]!.tries?.length === 1],
+  ["Kohli sixes per ball chasing vs batting first in a season", (c) => c.declined?.text.includes("two comparisons") === true],
+  ["Kohli strike rate", (c) => !c.notes.length && !c.declined],
+];
+for (const [text, ok] of offline) if (!ok(await said(text))) fail(text, "the text box did not decide this on the lexer alone as expected");
 
 // The text box's one refusal: a word one typo from a player. It may not fire on a question it has
 // no business with, and must fire on the one it is for.
