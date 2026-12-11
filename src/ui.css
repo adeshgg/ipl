@@ -105,15 +105,12 @@ main .col { display: flex; flex-direction: column; }
   letter-spacing: -0.01em;
   text-decoration: none;
 }
-/* A ball on a length: the one piece of cricket in the chrome. */
+/* The fan giving the T, on its own cream tile (public/logo.png); the ring keeps the tile's edge on light paper. */
 .mark {
-  width: 1.25rem;
-  height: 1.25rem;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 135% 50%, transparent 58%, var(--bg) 59% 66%, transparent 67%),
-    radial-gradient(circle at -35% 50%, transparent 58%, var(--bg) 59% 66%, transparent 67%),
-    var(--ink);
+  width: 2rem;
+  height: 2rem;
+  border-radius: 22%;
+  box-shadow: 0 0 0 1px var(--line);
 }
 .meta { display: flex; align-items: center; gap: 1rem; font: 0.8125rem var(--mono); color: var(--dim); letter-spacing: 0.04em; }
 

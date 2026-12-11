@@ -700,7 +700,7 @@ export function App() {
             set(EMPTY);
             if (askBox.current) askBox.current.value = "";
             askBox.current?.focus();
-          }}><span className="mark" aria-hidden />Fan DRS</a>
+          }}><img className="mark" src="/logo.png" alt="" width={32} height={32} />Fan DRS</a>
           <span className="meta">IPL 2008–2026<ThemeToggle /></span>
         </div>
       </header>

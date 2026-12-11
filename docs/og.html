@@ -1,20 +1,17 @@
-<!-- Regenerate public/og.png: serve this folder or open the file, then screenshot a 1200x630 viewport at deviceScaleFactor 1 (puppeteer: page.setViewport({ width: 1200, height: 630 }); page.screenshot({ path: "public/og.png" })). -->
+<!-- Regenerate public/og.png: serve this folder or open the file, then screenshot a 1200x630 viewport at deviceScaleFactor 1 (puppeteer: page.setViewport({ width: 1200, height: 630 }); page.screenshot({ path: "public/og.png" })). mascot.png is the fan from the logo, the whole figure. -->
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8" />
 <title>Fan DRS link preview</title>
 <style>
-  /* The app's own colours (--bg, --panel, --line, --ink, --dim, --faint, --accent in src/ui.css), dark. */
   :root {
-    --bg: #0d0e10; --panel: #131417; --line: #222328; --line-strong: #3a3c43;
-    --ink: #ececee; --dim: #8b8c93; --faint: #5d5e66; --accent: #8e95ff;
+    --bg: #f9f5ec; --panel: #fffdf8; --line: #e6dfd0; --line-strong: #cfc6b3; --ink: #17181b; --dim: #6f6a60; --faint: #a39d90; --accent: #d8362b;
     --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   * { box-sizing: border-box; margin: 0; }
   html, body { width: 1200px; height: 630px; overflow: hidden; background: var(--bg); color: var(--ink);
     font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
-  /* The drawing sheet: two rails, one rule under the masthead, a crosshair where they meet. */
   .sheet { position: relative; width: 1200px; height: 630px; }
   .rail { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
   .rail.l { left: 72px; } .rail.r { right: 72px; }
@@ -25,45 +22,42 @@
   .cross.l { left: 68px; } .cross.r { right: 68px; }
 
   .mast { position: absolute; left: 112px; right: 112px; top: 0; height: 104px; display: flex; align-items: center; justify-content: space-between; }
-  .brand { display: inline-flex; align-items: center; gap: 14px; font-weight: 600; font-size: 28px; letter-spacing: -0.01em; }
-  .mark { width: 26px; height: 26px; border-radius: 50%; background:
-    radial-gradient(circle at 135% 50%, transparent 58%, var(--bg) 59% 66%, transparent 67%),
-    radial-gradient(circle at -35% 50%, transparent 58%, var(--bg) 59% 66%, transparent 67%), var(--ink); }
+  .brand { display: inline-flex; align-items: center; gap: 16px; font-weight: 650; font-size: 30px; letter-spacing: -0.015em; }
+  .brand img { width: 48px; height: 48px; border-radius: 11px; box-shadow: 0 0 0 1px var(--line-strong); }
   .meta { font: 15px var(--mono); color: var(--dim); letter-spacing: 0.04em; }
 
-  h1 { position: absolute; left: 112px; top: 198px; width: 470px; font-size: 68px; line-height: 1.02; letter-spacing: -0.045em; font-weight: 700; }
-  h1 span { display: block; margin-top: 10px; color: var(--faint); font-weight: 500; }
+  h1 { position: absolute; left: 112px; top: 160px; width: 560px; font-size: 72px; line-height: 1.02; letter-spacing: -0.045em; font-weight: 750; }
+  h1 span { display: block; margin-top: 12px; color: var(--accent); }
 
-  /* One real verdict, laid out like the app's stat line. */
-  .card { position: absolute; left: 640px; right: 112px; top: 168px; border: 1px solid var(--line); background: var(--panel); }
-  .card .tag { padding: 16px 24px; border-bottom: 1px solid var(--line); }
-  .tag, dt { font: 13px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
-  .card .tag b { font-weight: 400; color: var(--faint); }
-  dl { display: grid; grid-template-columns: repeat(3, 1fr); }
-  dl > div { padding: 20px 24px 22px; border-right: 1px solid var(--line); }
+  /* One real verdict, as the app's stat line, under the claim. */
+  .verdict { position: absolute; left: 112px; top: 418px; width: 496px; border: 1px solid var(--line); background: var(--panel); }
+  .verdict .tag { padding: 12px 20px; border-bottom: 1px solid var(--line); }
+  .tag, dt { font: 12px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+  .tag b { font-weight: 400; color: var(--faint); }
+  dl { display: grid; grid-template-columns: 1.3fr 1fr 0.7fr 1.2fr; }
+  dl > div { padding: 12px 20px 14px; border-right: 1px solid var(--line); }
   dl > div:last-child { border-right: 0; }
-  dl > .lead { grid-column: 1 / -1; border-right: 0; border-bottom: 1px solid var(--line); padding-bottom: 26px; }
-  dd { margin-top: 8px; font-size: 40px; font-weight: 600; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-  .lead dd { font-size: 104px; line-height: 1; letter-spacing: -0.045em; color: var(--accent); margin-top: 12px; }
+  dd { margin-top: 2px; font-size: 34px; font-weight: 650; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  dl > div:first-child dd { color: var(--accent); }
 
-  /* Bottom-right: X and LinkedIn put their own label over the bottom-left of a card. */
-  .foot { position: absolute; right: 112px; bottom: 56px; font: 15px var(--mono); color: var(--dim); letter-spacing: 0.04em; }
+  /* The fan, giving the T, standing on the bottom edge. */
+  .fan { position: absolute; right: 74px; bottom: 0; height: 484px; }
 </style>
 <div class="sheet">
   <div class="rail l"></div><div class="rail r"></div><div class="rule"></div><div class="cross l"></div><div class="cross r"></div>
   <div class="mast">
-    <span class="brand"><span class="mark"></span>Fan DRS</span>
-    <span class="meta">IPL 2008–2026</span>
+    <span class="brand"><img src="../public/logo.png" alt="" />Fan DRS</span>
+    <span class="meta">fan-drs.adeshgg.in</span>
   </div>
   <h1>Every IPL ball since 2008. <span>Take a review.</span></h1>
-  <div class="card">
+  <div class="verdict">
     <p class="tag">Kohli <b>vs</b> Bumrah</p>
     <dl>
-      <div class="lead"><dt>Runs</dt><dd>159</dd></div>
+      <div><dt>Runs</dt><dd>159</dd></div>
       <div><dt>Balls</dt><dd>108</dd></div>
       <div><dt>Out</dt><dd>5</dd></div>
       <div><dt>SR</dt><dd>147.22</dd></div>
     </dl>
   </div>
-  <p class="foot">fan-drs.adeshgg.in · 19 seasons · ball by ball</p>
+  <img class="fan" src="mascot.png" alt="" />
 </div>
