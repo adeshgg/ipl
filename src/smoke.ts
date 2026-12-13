@@ -375,6 +375,22 @@ check("Post on X carries the verdict and the encoded link",
   intent.origin + intent.pathname === "https://x.com/intent/post" && intent.searchParams.get("url") === where &&
   intent.searchParams.get("text") === "Virat Kohli vs Jasprit Bumrah: 159 runs, 108 balls faced, 5 dismissals, strike rate 147.22. Reviewed on Fan DRS" &&
   (await page.$eval(".share a.act", (a) => a.getAttribute("target"))) === "_blank", intent.search);
+// X takes no image from a link, so Post on X puts a picture of the answer on the clipboard. Kept
+// off the network: the link goes nowhere, and the click still copies. A blank picture is a few KB.
+await page.$eval(".share a.act", (a) => a.setAttribute("href", "about:blank"));
+await page.click(".share a.act");
+await page.bringToFront();
+await page.waitForFunction(() => document.querySelector(".share .paste")?.textContent?.startsWith("Picture copied"), { timeout: 10_000 }).catch(() => {});
+const pictured = await page.evaluate(async () => {
+  const item = (await navigator.clipboard.read()).find((i) => i.types.includes("image/png"));
+  if (!item) return null;
+  const png = await item.getType("image/png"), bitmap = await createImageBitmap(png);
+  return { bytes: png.size, width: bitmap.width };
+}).catch((e) => String(e));
+check("Post on X copies a picture of the answer, and says to paste it", typeof pictured === "object" && pictured !== null &&
+  pictured.width === 1760 && pictured.bytes > 50_000 &&
+  Boolean(await page.$eval(".share .paste", (e) => e.textContent?.startsWith("Picture copied"))), JSON.stringify(pictured));
+for (const p of await browser.pages()) if (p !== page) await p.close();
 // The address is short and readable: an old hash link opens and is rewritten to it, a new one opens
 // on the same answer, and a name nobody has declines rather than being dropped.
 const SHORT = base + "?batter=virat-kohli&bowler=jasprit-bumrah";

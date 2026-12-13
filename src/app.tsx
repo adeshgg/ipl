@@ -334,6 +334,75 @@ const shareLine = (rows: Row[], q: Query, typed: string | undefined, name: Namer
 const SWAP = { duration: 0.16, ease: [0.23, 1, 0.32, 1] } as const;
 
 /**
+ * The answer as a picture, so a post carries the chart and not only a link. X's post link cannot
+ * attach an image, and a static site cannot draw a link preview per question (ADR 0001), so the
+ * picture travels as a file in the share sheet, or on the clipboard for X's composer.
+ *
+ * It is the answer's own markup with the page's own stylesheet, laid out at one width in a hidden
+ * frame (so a phone's media queries do not apply) and drawn through an SVG <foreignObject> into a
+ * canvas. The fonts are system fonts, so there is nothing to fetch but the mark. Animations are
+ * switched off, or the picture would be each one's first frame. Lists keep their first ten rows.
+ * ponytail: a browser that will not draw foreignObject into a canvas gets null and shares the link
+ * alone, as before; a picture library would be the upgrade if one turns out to matter.
+ */
+const PICTURE_WIDTH = 880;
+const CAN_COPY_PICTURE = typeof ClipboardItem !== "undefined" && Boolean(navigator.clipboard?.write);
+const PASTE = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘V" : "Ctrl+V";
+let mark: Promise<string> | undefined;
+async function picture(answer: Element): Promise<Blob | null> {
+  mark ??= fetch("/logo.png").then((r) => r.blob()).then((b) => new Promise((done) => {
+    const read = new FileReader();
+    read.onload = () => done(String(read.result));
+    read.readAsDataURL(b);
+  }));
+  const css = [...document.styleSheets].flatMap((s) => [...s.cssRules].map((r) => r.cssText)).join("\n")
+    + "\n*, *::before, *::after { animation: none !important; transition: none !important; }";
+  const frame = document.createElement("iframe");
+  frame.style.cssText = `position:fixed;left:-10000px;top:0;width:${PICTURE_WIDTH}px;height:4000px;border:0`;
+  frame.setAttribute("aria-hidden", "true");
+  document.body.append(frame);
+  try {
+    const doc = frame.contentDocument!;
+    // A blank frame is in quirks mode, where a table's rows are shorter than the picture draws them.
+    doc.write("<!doctype html>");
+    doc.close();
+    doc.documentElement.dataset.theme = themeNow();
+    const style = doc.createElement("style");
+    style.textContent = css;
+    doc.head.append(style);
+    const card = doc.createElement("div");
+    card.className = "picture";
+    const head = doc.createElement("p");
+    head.className = "picture-head";
+    const img = Object.assign(doc.createElement("img"), { src: await mark, width: 28, height: 28, alt: "" });
+    head.append(img, "Fan DRS", Object.assign(doc.createElement("span"), { textContent: location.host }));
+    const body = doc.importNode(answer, true) as Element;
+    body.querySelectorAll(".find, .picker, .numbers, .hbars li:nth-child(n+11), tbody tr:nth-child(n+11)")
+      .forEach((e) => e.remove());
+    // ODC-BY asks for attribution wherever the data is used in public, and a posted picture is.
+    const foot = Object.assign(doc.createElement("p"), { className: "picture-foot", textContent: "Ball-by-ball data from Cricsheet (ODC-BY)" });
+    card.append(head, body, foot);
+    doc.body.append(card);
+    const w = PICTURE_WIDTH, h = Math.ceil(card.getBoundingClientRect().height);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" data-theme="${themeNow()}">`
+      + `<style><![CDATA[${css}]]></style><foreignObject width="100%" height="100%">`
+      + new XMLSerializer().serializeToString(card) + "</foreignObject></svg>";
+    const image = new Image();
+    image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    await image.decode();
+    const canvas = Object.assign(document.createElement("canvas"), { width: w * 2, height: h * 2 });
+    const g = canvas.getContext("2d")!;
+    g.scale(2, 2);
+    g.drawImage(image, 0, 0, w, h);
+    return await new Promise((done) => canvas.toBlob(done, "image/png"));
+  } catch {
+    return null;
+  } finally {
+    frame.remove();
+  }
+}
+
+/**
  * Share where there is a share sheet (a phone), and copy the link where there is not. "Link copied"
  * takes the label's place for two seconds: the button has a fixed minimum width, so the swap moves
  * nothing, and it is opacity and a few pixels, which reduced motion keeps as opacity.
@@ -341,22 +410,60 @@ const SWAP = { duration: 0.16, ease: [0.23, 1, 0.32, 1] } as const;
  */
 function Share({ line }: { line: string }) {
   const [note, setNote] = useState<"Link copied" | "Couldn’t copy" | null>(null);
+  const [copied, setCopied] = useState(false);
   const timer = useRef(0);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const row = useRef<HTMLDivElement>(null);
+  // Drawn ahead of the press, because Safari only opens a share sheet straight from a tap, and
+  // redrawn once the answer stops changing (a radar settling, the seasons arriving, a re-sort).
+  const pic = useRef<Promise<Blob | null>>(Promise.resolve(null));
+  useEffect(() => {
+    const area = row.current?.parentElement;
+    if (!area) return;
+    // A press while a picture is due waits for that picture, never for the one before it.
+    let wait = 0, done: ((b: Blob | null) => void) | null = null;
+    const draw = () => {
+      clearTimeout(wait);
+      if (!done) pic.current = new Promise((r) => { done = r; });
+      wait = window.setTimeout(() => {
+        const answer = area.querySelector(".answer"), finish = done!;
+        done = null;
+        void (answer ? picture(answer) : Promise.resolve(null)).then(finish);
+      }, 400);
+    };
+    const watch = new MutationObserver((ms) => ms.some((m) => !row.current?.contains(m.target)) && draw());
+    watch.observe(area, { subtree: true, childList: true, attributes: true, characterData: true });
+    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    draw();
+    return () => { watch.disconnect(); clearTimeout(wait); clearTimeout(timer.current); done?.(null); };
+  }, []);
   const url = location.href;
-  const share = async () => {
-    if (navigator.share) {
-      // Closing the sheet rejects with AbortError, which is a choice and not an error.
-      return void (await navigator.share({ title: "Fan DRS", text: line, url }).catch(() => {}));
-    }
-    const ok = (await navigator.clipboard?.writeText(url).then(() => true, () => false)) ?? false;
-    setNote(ok ? "Link copied" : "Couldn’t copy");
+  const say = (n: typeof note) => {
+    setNote(n);
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setNote(null), 2000);
   };
+  const share = async () => {
+    if (navigator.share) {
+      const blob = await pic.current;
+      const files = blob ? [new File([blob], "fan-drs.png", { type: "image/png" })] : [];
+      // With a file, some apps keep the text and drop the url, so the link rides in the text.
+      const data = files.length && navigator.canShare?.({ files }) ? { files, text: `${line} ${url}` }
+        : { title: "Fan DRS", text: line, url };
+      // Closing the sheet rejects with AbortError, which is a choice and not an error.
+      return void (await navigator.share(data).catch(() => {}));
+    }
+    say((await navigator.clipboard?.writeText(url).then(() => true, () => false)) ? "Link copied" : "Couldn’t copy");
+  };
+  // X's composer takes no image from a link, so the picture goes on the clipboard to paste in.
+  // Written in the click itself (a promise of the blob), since the page loses focus to X's tab.
+  const copyPicture = () => {
+    if (!CAN_COPY_PICTURE) return;
+    const blob = pic.current.then((b) => b ?? Promise.reject(new Error("no picture")));
+    navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]).then(() => setCopied(true), () => {});
+  };
   const intent = `https://x.com/intent/post?text=${encodeURIComponent(line)}&url=${encodeURIComponent(url)}`;
   return (
-    <div className="share">
+    <div className="share" ref={row}>
       <button className="act" onClick={share} aria-label="Share this verdict">
         <AnimatePresence mode="wait" initial={false}>
           <motion.span key={note ?? "share"} aria-hidden className="swap" transition={SWAP}
@@ -371,10 +478,22 @@ function Share({ line }: { line: string }) {
         </AnimatePresence>
         <span className="sr" role="status">{note ?? ""}</span>
       </button>
-      <a className="act" href={intent} target="_blank" rel="noopener noreferrer">
+      <a className="act" href={intent} target="_blank" rel="noopener noreferrer" onClick={copyPicture}>
         Post on X
         <svg viewBox="0 0 16 16" aria-hidden><path d="M5 11 11 5M6 4.5h5.5V10" /></svg>
       </a>
+      {/* What X cannot show: the picture is waiting on the clipboard. Said before the press, since X
+          opens in another tab, and kept after it until the next answer. */}
+      {CAN_COPY_PICTURE && (
+        <p className="paste" aria-live="polite">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.span key={String(copied)} transition={SWAP} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+              {copied ? <>Picture copied. Press <kbd>{PASTE}</kbd> in X to add it.</>
+                : <>Post on X copies a picture of this answer. Paste it into your post with <kbd>{PASTE}</kbd>.</>}
+            </motion.span>
+          </AnimatePresence>
+        </p>
+      )}
     </div>
   );
 }

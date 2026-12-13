@@ -748,12 +748,26 @@ th[aria-sort="ascending"] .sort::after { content: " ↑"; }
 .act svg { flex: none; width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 /* A fixed width, so "Link copied" taking the place of "Share" moves nothing beside it. */
 .share button.act { min-width: 8.25rem; }
+/* What Post on X leaves on the clipboard, under the pair and quieter than either. Only where there
+   is a keyboard to paste with; a phone shares the picture through the sheet instead. */
+.share .paste { display: none; flex-basis: 100%; margin: 0.375rem 0 0; color: var(--faint); font-size: 0.75rem; }
+.share .paste kbd { color: var(--dim); }
+@media (hover: hover) and (pointer: fine) { .share .paste { display: block; } }
 .act .swap { display: inline-flex; align-items: center; gap: 0.5rem; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) {
   .act:hover { background: var(--raised); border-color: var(--faint); }
 }
 @media (pointer: coarse) { .act { min-height: 44px; } }
+
+/* The answer as a picture (app.tsx `picture`): the masthead's brand and address above it, the
+   licence's line below, on the paper. Never on screen; it is laid out in a hidden frame. */
+.picture { width: 880px; padding: 2.5rem 3rem 2rem; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+.picture-head { display: flex; align-items: center; gap: 0.625rem; margin: 0 0 2rem; padding-bottom: 1.25rem; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 1.125rem; }
+.picture-head img { border-radius: 7px; box-shadow: 0 0 0 1px var(--line); }
+.picture-head span { margin-left: auto; font: 0.8125rem var(--mono); color: var(--dim); letter-spacing: 0.04em; }
+.picture * { scrollbar-width: none; }
+.picture-foot { margin: 3rem 0 0; color: var(--faint); font-size: 0.75rem; }
 
 /* The one line the licence asks for, at the foot of the sheet and no louder than it must be. */
 .credit { margin: auto 0 0; padding-top: 5rem; color: var(--faint); font-size: 0.75rem; }
